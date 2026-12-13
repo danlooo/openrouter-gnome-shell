@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-FileCopyrightText: 2026 danlooo
+
+import Adw from 'gi://Adw';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Gtk from 'gi://Gtk';
+
+import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
+
+import {
+    clearSecretSync,
+    lookupSecretSync,
+    storeSecretSync,
+} from './keyring.js';
+
+const KEYS_URL = 'https://openrouter.ai/settings/management-keys';
+
+function describeError(error) {
+    const message = error?.message ?? String(error);
+    return message.replace(/\s+/g, ' ').trim().slice(0, 200);
+}
+
+export default class OpenRouterPreferences extends ExtensionPreferences {
+    fillPreferencesWindow(window) {
+        const settings = this.getSettings();
+
+        const bumpRevision = () => {
+            const revision = settings.get_uint('key-revision');
+            settings.set_uint('key-revision', revision === 0xffffffff ? 0 : revision + 1);
+        };
+
+        const page = new Adw.PreferencesPage({
+            title: 'OpenRouter Usage',
+            icon_name: 'preferences-system-symbolic',
+        });
+
+        const accountGroup = new Adw.PreferencesGroup({
+            title: 'Account',
+            description: 'A read-only management API key with analytics read access is ' +
+                'sufficient; read/write access is not needed. Regular inference keys ' +
+                'cannot read usage analytics. The key is stored in GNOME Keyring.',
+        });
+
+        let keyringError = '';
+        let storedKey = '';
+        try {
+            storedKey = lookupSecretSync();
+        } catch (error) {
+            keyringError = describeError(error);
+        }
+
+        const keyRow = new Adw.PasswordEntryRow({
+            title: 'Management API key',
+        });
+        keyRow.text = storedKey;
+        accountGroup.add(keyRow);
+
+        const storageRow = new Adw.ActionRow({
+            title: 'Stored in GNOME Keyring',
+            subtitle: 'The key is kept in your login keyring, not in dconf.',
+        });
+        storageRow.add_prefix(new Gtk.Image({
+            icon_name: 'dialog-password-symbolic',
+            valign: Gtk.Align.CENTER,
+        }));
+        accountGroup.add(storageRow);
+
+        const keyringErrorRow = new Adw.ActionRow({
+            title: 'GNOME Keyring error',
+            visible: Boolean(keyringError),
+        });
+        keyringErrorRow.subtitle = keyringError;
+        keyringErrorRow.add_prefix(new Gtk.Image({
+            icon_name: 'dialog-warning-symbolic',
+            valign: Gtk.Align.CENTER,
+        }));
+        accountGroup.add(keyringErrorRow);
+
+        const accessRow = new Adw.ActionRow({
+            title: 'Read-only access is sufficient',
+            subtitle: 'Choose Read Only when creating the key; read/write is not required.',
+        });
+        accessRow.add_prefix(new Gtk.Image({
+            icon_name: 'dialog-information-symbolic',
+            valign: Gtk.Align.CENTER,
+        }));
+        accountGroup.add(accessRow);
+
+        const helpRow = new Adw.ActionRow({
+            title: 'Create a management key',
+            subtitle: 'openrouter.ai/settings/management-keys',
+            activatable: true,
+        });
+        helpRow.add_suffix(new Gtk.Image({
+            icon_name: 'adw-external-link-symbolic',
+            valign: Gtk.Align.CENTER,
+        }));
+        helpRow.connect('activated', () => {
+            Gio.AppInfo.launch_default_for_uri(KEYS_URL, null);
+        });
+        accountGroup.add(helpRow);
+
+        page.add(accountGroup);
+
+        const displayGroup = new Adw.PreferencesGroup({
+            title: 'Panel',
+        });
+
+        const iconRow = new Adw.SwitchRow({
+            title: 'Show icon',
+            subtitle: 'Display the OpenRouter icon next to the token count',
+        });
+        settings.bind('show-icon', iconRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        displayGroup.add(iconRow);
+
+        const compactRow = new Adw.SwitchRow({
+            title: 'Compact numbers',
+            subtitle: 'Show 12.3k instead of 12,345',
+        });
+        settings.bind('compact', compactRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        displayGroup.add(compactRow);
+
+        const dayModel = Gtk.StringList.new(['Local time', 'UTC']);
+        const dayRow = new Adw.ComboRow({
+            title: 'Day boundary',
+            subtitle: 'Which midnight resets the daily counter',
+            model: dayModel,
+        });
+        dayRow.selected = settings.get_string('day-boundary') === 'utc' ? 1 : 0;
+        dayRow.connect('notify::selected', () => {
+            settings.set_string('day-boundary', dayRow.selected === 1 ? 'utc' : 'local');
+        });
+        displayGroup.add(dayRow);
+
+        const refreshRow = new Adw.SpinRow({
+            title: 'Refresh interval',
+            subtitle: 'Minutes between updates',
+            adjustment: new Gtk.Adjustment({
+                lower: 1,
+                upper: 120,
+                step_increment: 1,
+                page_increment: 5,
+            }),
+        });
+        refreshRow.value = settings.get_uint('refresh-interval');
+        refreshRow.connect('notify::value', () => {
+            settings.set_uint('refresh-interval', Math.round(refreshRow.value));
+        });
+        displayGroup.add(refreshRow);
+
+        page.add(displayGroup);
+        window.add(page);
+
+        let savedKey = storedKey;
+        let keyTimeout = 0;
+
+        const saveKey = () => {
+            const value = keyRow.text.trim();
+            if (value === savedKey && !keyringError)
+                return true;
+
+            try {
+                if (value)
+                    storeSecretSync(value);
+                else
+                    clearSecretSync();
+
+                savedKey = value;
+                keyringError = '';
+                keyringErrorRow.visible = false;
+                bumpRevision();
+                return true;
+            } catch (error) {
+                keyringError = describeError(error);
+                keyringErrorRow.subtitle = keyringError;
+                keyringErrorRow.visible = true;
+                return false;
+            }
+        };
+
+        keyRow.connect('changed', () => {
+            if (keyTimeout)
+                GLib.source_remove(keyTimeout);
+            keyTimeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 500, () => {
+                keyTimeout = 0;
+                saveKey();
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+
+        window.connect('close-request', () => {
+            if (keyTimeout) {
+                GLib.source_remove(keyTimeout);
+                keyTimeout = 0;
+            }
+            saveKey();
+            return false;
+        });
+    }
+}

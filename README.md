@@ -1,0 +1,42 @@
+# OpenRouter Usage
+
+A GNOME Shell extension that shows today's OpenRouter token usage in the top bar.
+
+![](screenshoot.png)
+
+## Requirements
+
+- GNOME Shell 45–51
+- An OpenRouter **management API key** with analytics read access
+
+A **read-only** management key is sufficient; read/write access is not needed.
+A normal inference key cannot read usage analytics. Create a management key at
+<https://openrouter.ai/settings/management-keys>.
+
+## Setup
+
+1. Log out and back in so GNOME Shell discovers the extension.
+2. Enable **OpenRouter Usage** in the Extensions app.
+3. Open the extension preferences and paste the management key.
+4. Optionally choose a refresh interval and whether “today” follows local time
+   or UTC.
+
+The panel shows the token total for the current day, for example `12.3k tok`.
+Click it for the prompt/completion split, request count, cost, and refresh
+controls.
+
+## How it works
+
+The extension calls OpenRouter's `POST /api/v1/analytics/query` endpoint with a
+UTC time range corresponding to the current local (or UTC) day. It refreshes on
+the configured interval and at midnight. The key is stored in GNOME Keyring and
+is sent only to `openrouter.ai`. The key is never written to dconf.
+
+OpenRouter's `/api/v1/activity` endpoint only returns completed UTC days, so the
+analytics endpoint is used to include usage from the current day.
+
+## Notes
+
+- Analytics data may lag slightly behind live usage.
+- If the key is invalid or lacks management/analytics permissions, the panel
+  shows `—` and the menu shows the API error.

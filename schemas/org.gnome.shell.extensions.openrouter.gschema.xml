@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.openrouter" path="/org/gnome/shell/extensions/openrouter/">
+    <key name="key-revision" type="u">
+      <default>0</default>
+      <summary>Keyring change counter</summary>
+      <description>
+        Incremented when the management API key is saved to or cleared from
+        GNOME Keyring, so running extensions reload it.
+      </description>
+    </key>
+    <key name="refresh-interval" type="u">
+      <default>5</default>
+      <range min="1" max="120"/>
+      <summary>Refresh interval in minutes</summary>
+    </key>
+    <key name="day-boundary" type="s">
+      <default>'local'</default>
+      <choices>
+        <choice value="local"/>
+        <choice value="utc"/>
+      </choices>
+      <summary>Whether "today" follows local time or UTC</summary>
+    </key>
+    <key name="show-icon" type="b">
+      <default>true</default>
+      <summary>Show the OpenRouter icon in the top bar</summary>
+    </key>
+    <key name="compact" type="b">
+      <default>true</default>
+      <summary>Use compact numbers in the top bar</summary>
+    </key>
+  </schema>
+</schemalist>

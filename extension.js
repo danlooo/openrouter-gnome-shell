@@ -1,0 +1,489 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-FileCopyrightText: 2026 danlooo
+
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import St from 'gi://St';
+
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
+import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+
+import {OpenRouterClient, OpenRouterError} from './api.js';
+import {lookupSecret} from './keyring.js';
+
+const ACTIVITY_URL = 'https://openrouter.ai/activity';
+
+const numberFormat = new Intl.NumberFormat();
+const timeFormat = new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+});
+
+function trimDecimal(value) {
+    const text = value >= 100 ? Math.round(value).toString() : value.toFixed(1);
+    return text.endsWith('.0') ? text.slice(0, -2) : text;
+}
+
+function formatCompact(value) {
+    const number = Math.max(0, Math.round(value));
+    if (number < 1000)
+        return String(number);
+    if (number < 1_000_000)
+        return `${trimDecimal(number / 1000)}k`;
+    if (number < 1_000_000_000)
+        return `${trimDecimal(number / 1_000_000)}M`;
+    return `${trimDecimal(number / 1_000_000_000)}B`;
+}
+
+function formatFull(value) {
+    return numberFormat.format(Math.round(value));
+}
+
+function formatCost(value) {
+    if (value <= 0)
+        return '$0.00';
+    if (value < 0.01)
+        return `$${value.toFixed(4)}`;
+    if (value < 1)
+        return `$${value.toFixed(3)}`;
+    return `$${value.toFixed(2)}`;
+}
+
+export default class OpenRouterUsageExtension extends Extension {
+    enable() {
+        this._settings = this.getSettings();
+        this._client = null;
+        this._clientKey = null;
+        this._requestSeq = 0;
+        this._inFlight = false;
+        this._loading = false;
+        this._apiKey = '';
+        this._keyLoaded = false;
+        this._keyLoadSeq = 0;
+        this._keyringError = null;
+        this._last = null;
+        this._lastDateKey = null;
+        this._lastUpdated = null;
+        this._error = null;
+        this._timeoutId = 0;
+        this._destroyed = false;
+        this._settingsIds = [];
+
+        this._buildIndicator();
+        this._connectSettings();
+        this._loadKey();
+    }
+
+    disable() {
+        this._destroyed = true;
+        this._clearTimeout();
+        this._requestSeq++;
+        this._keyLoadSeq++;
+        this._inFlight = false;
+
+        for (const id of this._settingsIds)
+            this._settings.disconnect(id);
+        this._settingsIds = [];
+
+        this._client?.destroy();
+        this._client = null;
+        this._clientKey = null;
+
+        this._button?.destroy();
+        this._button = null;
+        this._label = null;
+        this._icon = null;
+        this._menuItems = null;
+        this._settings = null;
+    }
+
+    _buildIndicator() {
+        this._button = new PanelMenu.Button(0.5, 'OpenRouter usage', false);
+
+        const box = new St.BoxLayout({
+            style_class: 'panel-status-menu-box openrouter-usage-box',
+        });
+
+        const iconPath = this.dir.get_child('icons')
+            .get_child('openrouter-symbolic.svg').get_path();
+        this._icon = new St.Icon({
+            gicon: Gio.icon_new_for_string(iconPath),
+            style_class: 'system-status-icon',
+        });
+
+        this._label = new St.Label({
+            text: 'OpenRouter',
+            y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'openrouter-usage-label',
+            style: 'padding-left: 4px;',
+        });
+
+        box.add_child(this._icon);
+        box.add_child(this._label);
+        this._button.add_child(box);
+
+        this._buildMenu();
+        Main.panel.addToStatusArea(this.uuid, this._button, 0, 'right');
+    }
+
+    _buildMenu() {
+        const menu = this._button.menu;
+        this._menuItems = {};
+
+        const addInfo = (key, text) => {
+            const item = new PopupMenu.PopupMenuItem(text, {reactive: false});
+            menu.addMenuItem(item);
+            this._menuItems[key] = item;
+            return item;
+        };
+        const addAction = (key, text, callback) => {
+            const item = new PopupMenu.PopupMenuItem(text);
+            item.connect('activate', callback);
+            menu.addMenuItem(item);
+            this._menuItems[key] = item;
+            return item;
+        };
+
+        addInfo('header', 'OpenRouter usage today');
+        addInfo('total', 'Total: —');
+        addInfo('prompt', 'Prompt: —');
+        addInfo('completion', 'Completion: —');
+        addInfo('requests', 'Requests: —');
+        addInfo('cost', 'Cost: —');
+        addInfo('updated', 'Updated: —');
+        addInfo('error', 'Error: —');
+
+        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+
+        addAction('refresh', 'Refresh now', () => this._refresh());
+        addAction('activity', 'Open OpenRouter activity', () => {
+            Gio.AppInfo.launch_default_for_uri(ACTIVITY_URL, null);
+        });
+        addAction('preferences', 'Preferences', () => this.openPreferences());
+    }
+
+    _connectSettings() {
+        this._settingsIds.push(
+            this._settings.connect('changed::key-revision', () => this._loadKey()),
+            this._settings.connect('changed::day-boundary', () => {
+                this._abortRequest();
+                this._last = null;
+                this._lastDateKey = null;
+                this._error = null;
+                this._refresh();
+            }),
+            this._settings.connect('changed::refresh-interval', () => this._schedule()),
+            this._settings.connect('changed::show-icon', () => this._updateDisplay()),
+            this._settings.connect('changed::compact', () => this._updateDisplay()));
+    }
+
+    _isLocalDay() {
+        return this._settings.get_string('day-boundary') === 'local';
+    }
+
+    _dateKey() {
+        const now = new Date();
+        if (this._isLocalDay()) {
+            return `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+        }
+        return now.toISOString().slice(0, 10);
+    }
+
+    _currentData() {
+        if (!this._last || this._lastDateKey !== this._dateKey())
+            return null;
+        return this._last;
+    }
+
+    async _loadKey() {
+        if (this._destroyed || !this._settings)
+            return;
+
+        const seq = ++this._keyLoadSeq;
+        this._clearTimeout();
+        this._abortRequest();
+        this._keyLoaded = false;
+        this._keyringError = null;
+        this._apiKey = '';
+        this._last = null;
+        this._lastDateKey = null;
+        this._lastUpdated = null;
+        this._error = null;
+        this._updateDisplay();
+
+        let key = '';
+        try {
+            key = await lookupSecret();
+        } catch (error) {
+            if (seq !== this._keyLoadSeq || this._destroyed)
+                return;
+            this._keyringError = this._describeError(error);
+        }
+
+        if (seq !== this._keyLoadSeq || this._destroyed)
+            return;
+
+        this._apiKey = key;
+        this._keyLoaded = true;
+        this._updateDisplay();
+        this._refresh();
+    }
+
+    _refresh() {
+        if (this._destroyed || !this._settings)
+            return;
+
+        this._clearTimeout();
+
+        if (!this._keyLoaded) {
+            this._updateDisplay();
+            return;
+        }
+
+        const apiKey = this._apiKey;
+        if (!apiKey) {
+            this._abortRequest();
+            this._last = null;
+            this._lastDateKey = null;
+            this._lastUpdated = null;
+            this._error = null;
+            this._updateDisplay();
+            this._schedule();
+            return;
+        }
+
+        if (this._inFlight)
+            return;
+
+        if (!this._client || this._clientKey !== apiKey) {
+            this._client?.destroy();
+            this._client = new OpenRouterClient(apiKey);
+            this._clientKey = apiKey;
+        }
+
+        const seq = ++this._requestSeq;
+        this._inFlight = true;
+        this._loading = true;
+        this._error = null;
+        this._updateDisplay();
+
+        this._client.fetchToday(this._isLocalDay())
+            .then(data => {
+                if (this._destroyed || seq !== this._requestSeq)
+                    return;
+                this._last = data;
+                this._lastDateKey = this._dateKey();
+                this._lastUpdated = new Date();
+                this._error = null;
+            })
+            .catch(error => {
+                if (this._destroyed || seq !== this._requestSeq)
+                    return;
+                this._error = this._describeError(error);
+            })
+            .finally(() => {
+                if (this._destroyed || seq !== this._requestSeq)
+                    return;
+                this._inFlight = false;
+                this._loading = false;
+                this._updateDisplay();
+                this._schedule();
+            });
+    }
+
+    _abortRequest() {
+        this._requestSeq++;
+        this._inFlight = false;
+        this._loading = false;
+        this._client?.destroy();
+        this._client = null;
+        this._clientKey = null;
+    }
+
+    _describeError(error) {
+        let message;
+        if (error instanceof OpenRouterError)
+            message = error.message;
+        else if (error?.message)
+            message = error.message;
+        else
+            message = String(error);
+
+        message = message.replace(/\s+/g, ' ').trim();
+        return message.length > 160 ? `${message.slice(0, 157)}…` : message;
+    }
+
+    _clearTimeout() {
+        if (this._timeoutId) {
+            GLib.source_remove(this._timeoutId);
+            this._timeoutId = 0;
+        }
+    }
+
+    _schedule() {
+        this._clearTimeout();
+        if (this._destroyed || !this._settings)
+            return;
+
+        const now = new Date();
+        const local = this._isLocalDay();
+        const nextMidnight = local
+            ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1)
+            : new Date(Date.UTC(
+                now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 1));
+
+        const intervalMs = Math.max(1, this._settings.get_uint('refresh-interval')) * 60 * 1000;
+        const delay = Math.max(1000, Math.min(intervalMs, nextMidnight.getTime() - now.getTime()));
+
+        this._timeoutId = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT, Math.round(delay), () => {
+                this._timeoutId = 0;
+                this._refresh();
+                return GLib.SOURCE_REMOVE;
+            });
+    }
+
+    _updateDisplay() {
+        if (this._destroyed || !this._settings || !this._label)
+            return;
+
+        const apiKey = this._apiKey;
+        const data = this._currentData();
+        const boundary = this._isLocalDay() ? 'local time' : 'UTC';
+        let label;
+
+        if (!this._keyLoaded) {
+            label = '…';
+        } else if (this._keyringError) {
+            label = '—';
+        } else if (!apiKey) {
+            label = 'OpenRouter';
+        } else if (data) {
+            label = this._settings.get_boolean('compact')
+                ? `${formatCompact(data.total)} tok`
+                : `${formatFull(data.total)} tokens`;
+        } else if (this._loading) {
+            label = '…';
+        } else {
+            label = '—';
+        }
+
+        this._label.text = label;
+        this._icon.visible = this._settings.get_boolean('show-icon');
+
+        const tooltip = this._tooltipText(apiKey, data, boundary);
+        if (typeof this._button.set_tooltip_text === 'function')
+            this._button.set_tooltip_text(tooltip);
+
+        this._updateMenu(apiKey, data, boundary);
+    }
+
+    _tooltipText(apiKey, data, boundary) {
+        const lines = [`OpenRouter usage today (${boundary})`];
+
+        if (!this._keyLoaded) {
+            lines.push('', 'Loading key from GNOME Keyring…');
+            return lines.join('\n');
+        }
+
+        if (this._keyringError) {
+            lines.push('', `GNOME Keyring error: ${this._keyringError}`);
+            return lines.join('\n');
+        }
+
+        if (!apiKey) {
+            lines.push('', 'Add a management API key in Preferences.');
+            return lines.join('\n');
+        }
+
+        if (data) {
+            lines.push(`Total: ${formatFull(data.total)} tokens`);
+            lines.push(`Prompt: ${formatFull(data.prompt)}`);
+            lines.push(`Completion: ${formatFull(data.completion)}`);
+            if (data.hasRequests)
+                lines.push(`Requests: ${formatFull(data.requests)}`);
+            if (data.hasCost)
+                lines.push(`Cost: ${formatCost(data.cost)}`);
+            if (data.truncated)
+                lines.push('Warning: results were truncated');
+            if (this._lastUpdated)
+                lines.push(`Updated: ${timeFormat.format(this._lastUpdated)}`);
+        } else if (this._loading) {
+            lines.push('', 'Loading…');
+        } else {
+            lines.push('', 'No data for today yet.');
+        }
+
+        if (this._error)
+            lines.push('', `Error: ${this._error}`);
+
+        return lines.join('\n');
+    }
+
+    _updateMenu(apiKey, data, boundary) {
+        const items = this._menuItems;
+        if (!items)
+            return;
+
+        items.header.label.text = `OpenRouter usage today (${boundary})`;
+
+        const errorText = this._keyringError
+            ? `GNOME Keyring: ${this._keyringError}`
+            : this._error;
+        items.error.visible = Boolean(errorText);
+        items.error.label.text = `Error: ${errorText ?? ''}`;
+
+        if (!this._keyLoaded) {
+            items.total.visible = true;
+            items.total.label.text = 'Loading key from GNOME Keyring…';
+            for (const key of ['prompt', 'completion', 'requests', 'cost', 'updated'])
+                items[key].visible = false;
+            items.refresh.setSensitive(false);
+            return;
+        }
+
+        if (this._keyringError) {
+            items.total.visible = true;
+            items.total.label.text = 'GNOME Keyring unavailable';
+            for (const key of ['prompt', 'completion', 'requests', 'cost', 'updated'])
+                items[key].visible = false;
+            items.refresh.setSensitive(false);
+            return;
+        }
+
+        if (!apiKey) {
+            items.total.visible = true;
+            items.total.label.text = 'No management API key configured';
+            for (const key of ['prompt', 'completion', 'requests', 'cost', 'updated']) {
+                items[key].visible = false;
+            }
+            items.refresh.setSensitive(false);
+            return;
+        }
+
+        items.refresh.setSensitive(!this._loading);
+        items.total.visible = true;
+        items.prompt.visible = Boolean(data);
+        items.completion.visible = Boolean(data);
+        items.requests.visible = Boolean(data?.hasRequests);
+        items.cost.visible = Boolean(data?.hasCost);
+        items.updated.visible = Boolean(data && this._lastUpdated);
+
+        if (data) {
+            items.total.label.text = `Total: ${formatFull(data.total)} tokens`;
+            items.prompt.label.text = `Prompt: ${formatFull(data.prompt)}`;
+            items.completion.label.text = `Completion: ${formatFull(data.completion)}`;
+            items.requests.label.text = `Requests: ${formatFull(data.requests)}`;
+            items.cost.label.text = `Cost: ${formatCost(data.cost)}`;
+            if (this._lastUpdated)
+                items.updated.label.text = `Updated: ${timeFormat.format(this._lastUpdated)}`;
+        } else if (this._loading) {
+            items.total.label.text = 'Loading…';
+        } else {
+            items.total.label.text = 'No data for today yet';
+        }
+    }
+}

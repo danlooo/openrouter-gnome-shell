@@ -1,0 +1,17 @@
+{
+  "uuid": "openrouter@danlooo.github.io",
+  "name": "OpenRouter Usage",
+  "description": "Shows today's OpenRouter token usage in the top bar.\n\nRequires a read-only management API key with analytics read access; read/write access is not needed. The key is stored in GNOME Keyring and sent only to openrouter.ai.",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50",
+    "51"
+  ],
+  "settings-schema": "org.gnome.shell.extensions.openrouter",
+  "version": 1,
+  "version-name": "1.0.0"
+}
