@@ -4,7 +4,8 @@ A GNOME Shell extension that shows OpenRouter token usage in the top bar for a
 choice of reporting periods: today, this week, the last 7 days, this month, the
 last 30 days, this year, or the last 365 days.
 
-> **Disclaimer:** This extension is experimental and provided “as is”, without
+> [!WARNING]
+> **Experimental software.** This extension is provided “as is”, without
 > warranty of any kind. Use it at your own risk. See the GNU General Public
 > License for the full disclaimer of liability.
 
