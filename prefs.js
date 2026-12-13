@@ -107,11 +107,11 @@ export default class OpenRouterPreferences extends ExtensionPreferences {
             title: 'Panel',
         });
 
-        const metricValues = ['tokens', 'cost', 'requests'];
+        const metricValues = ['tokens', 'input-output', 'cost', 'requests'];
         const metricRow = new Adw.ComboRow({
             title: 'Panel shows',
             subtitle: 'Which value to display in the top bar',
-            model: Gtk.StringList.new(['Tokens', 'Cost (USD)', 'Requests']),
+            model: Gtk.StringList.new(['Total tokens', 'Input/output tokens', 'Cost (USD)', 'Requests']),
         });
         metricRow.selected = Math.max(0, metricValues.indexOf(settings.get_string('metric')));
         metricRow.connect('notify::selected', () => {
@@ -132,13 +132,6 @@ export default class OpenRouterPreferences extends ExtensionPreferences {
         });
         settings.bind('compact', compactRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         displayGroup.add(compactRow);
-
-        const splitRow = new Adw.SwitchRow({
-            title: 'Split input/output',
-            subtitle: 'Show input|output tokens instead of the total (tokens metric only)',
-        });
-        settings.bind('split-input-output', splitRow, 'active', Gio.SettingsBindFlags.DEFAULT);
-        displayGroup.add(splitRow);
 
         const periodValues = ['today', 'week', 'last7', 'month', 'last30', 'year', 'last365'];
         const periodRow = new Adw.ComboRow({
