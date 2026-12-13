@@ -4,6 +4,10 @@ A GNOME Shell extension that shows OpenRouter token usage in the top bar for a
 choice of reporting periods: today, this week, the last 7 days, this month, the
 last 30 days, this year, or the last 365 days.
 
+> **Disclaimer:** This extension is experimental and provided “as is”, without
+> warranty of any kind. Use it at your own risk. See the GNU General Public
+> License for the full disclaimer of liability.
+
 ![](screenshoot.png)
 
 ## Requirements
@@ -46,3 +50,8 @@ analytics endpoint is used to include usage from the current day.
 - Analytics data may lag slightly behind live usage.
 - If the key is invalid or lacks management/analytics permissions, the panel
   shows `—` and the menu shows the API error.
+
+## License
+
+GPL-2.0-or-later. See [LICENSE.md](LICENSE.md) for the GNU General Public
+License, version 2.
