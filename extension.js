@@ -584,10 +584,11 @@ export default class OpenRouterUsageExtension extends Extension {
         items.updated.visible = Boolean(data && this._lastUpdated);
 
         if (data) {
-            items.total.label.text = `Total: ${formatFull(data.total)} tokens`;
-            items.input.label.text = `Input: ${formatFull(data.input)}`;
-            items.output.label.text = `Output: ${formatFull(data.output)}`;
-            items.requests.label.text = `Requests: ${formatFull(data.requests)}`;
+            const format = this._settings.get_boolean('compact') ? formatCompact : formatFull;
+            items.total.label.text = `Total: ${format(data.total)} tokens`;
+            items.input.label.text = `Input: ${format(data.input)}`;
+            items.output.label.text = `Output: ${format(data.output)}`;
+            items.requests.label.text = `Requests: ${format(data.requests)}`;
             items.cost.label.text = `Cost: ${formatCost(data.cost)}`;
             if (this._lastUpdated)
                 items.updated.label.text = `Updated: ${timeFormat.format(this._lastUpdated)}`;
