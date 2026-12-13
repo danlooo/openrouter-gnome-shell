@@ -15,10 +15,11 @@ A normal inference key cannot read usage analytics. Create a management key at
 
 ## Setup
 
-1. Log out and back in so GNOME Shell discovers the extension.
-2. Enable **OpenRouter Usage** in the Extensions app.
-3. Open the extension preferences and paste the management key.
-4. Optionally choose a refresh interval and whether “today” follows local time
+1. `git clone https://github.com/danlooo/openrouter-gnome-shell.git ~/.local/share/gnome-shell/extensions/openrouter@danlooo.github.io `
+2. Log out and back in so GNOME Shell discovers the extension.
+3. Enable **OpenRouter Usage** in the Extensions app.
+4. Open the extension preferences and paste the management key.
+5. Optionally choose a refresh interval and whether “today” follows local time
    or UTC.
 
 The panel shows the token total for the current day, for example `12.3k tok`.
