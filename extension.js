@@ -585,9 +585,9 @@ export default class OpenRouterUsageExtension extends Extension {
 
         if (data) {
             const format = this._settings.get_boolean('compact') ? formatCompact : formatFull;
-            items.total.label.text = `Total: ${format(data.total)} tokens`;
-            items.input.label.text = `Input: ${format(data.input)}`;
-            items.output.label.text = `Output: ${format(data.output)}`;
+            items.total.label.text = `Total tokens: ${format(data.total)}`;
+            items.input.label.text = `Input tokens: ${format(data.input)}`;
+            items.output.label.text = `Output tokens: ${format(data.output)}`;
             items.requests.label.text = `Requests: ${format(data.requests)}`;
             items.cost.label.text = `Cost: ${formatCost(data.cost)}`;
             if (this._lastUpdated)
