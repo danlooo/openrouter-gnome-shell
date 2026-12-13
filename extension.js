@@ -506,11 +506,12 @@ export default class OpenRouterUsageExtension extends Extension {
         }
 
         if (data) {
-            lines.push(`Total: ${formatFull(data.total)} tokens`);
-            lines.push(`Prompt: ${formatFull(data.prompt)}`);
-            lines.push(`Completion: ${formatFull(data.completion)}`);
+            const format = this._settings.get_boolean('compact') ? formatCompact : formatFull;
+            lines.push(`Total: ${format(data.total)} tokens`);
+            lines.push(`Prompt: ${format(data.prompt)}`);
+            lines.push(`Completion: ${format(data.completion)}`);
             if (data.hasRequests)
-                lines.push(`Requests: ${formatFull(data.requests)}`);
+                lines.push(`Requests: ${format(data.requests)}`);
             if (data.hasCost)
                 lines.push(`Cost: ${formatCost(data.cost)}`);
             if (data.truncated)
