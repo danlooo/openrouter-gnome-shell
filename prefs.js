@@ -179,6 +179,13 @@ export default class OpenRouterPreferences extends ExtensionPreferences {
         page.add(displayGroup);
         window.add(page);
 
+        // Size the window to its content so every row is visible without scrolling.
+        const [, naturalWidth] = page.measure(Gtk.Orientation.HORIZONTAL, -1);
+        const width = Math.min(Math.max(Math.round(naturalWidth) + 24, 480), 800);
+        const [, naturalHeight] = page.measure(Gtk.Orientation.VERTICAL, width);
+        if (naturalHeight > 100)
+            window.set_default_size(width, Math.min(Math.round(naturalHeight) + 56, 1000));
+
         let savedKey = storedKey;
         let keyTimeout = 0;
 
