@@ -52,5 +52,13 @@
       <default>true</default>
       <summary>Use compact numbers in the top bar</summary>
     </key>
+    <key name="split-input-output" type="b">
+      <default>false</default>
+      <summary>Show input and output tokens separately in the top bar</summary>
+      <description>
+        When the panel shows tokens, display input and output token counts
+        separated by a vertical bar (e.g. 12.3k|4.5k) instead of the total.
+      </description>
+    </key>
   </schema>
 </schemalist>

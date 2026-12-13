@@ -241,6 +241,7 @@ export default class OpenRouterUsageExtension extends Extension {
             break;
         case 'show-icon':
         case 'compact':
+        case 'split-input-output':
         case 'metric':
             this._updateDisplay();
             break;
@@ -481,6 +482,10 @@ export default class OpenRouterUsageExtension extends Extension {
                 : `${formatFull(data.requests)} requests`;
         case 'tokens':
         default:
+            if (this._settings.get_boolean('split-input-output')) {
+                const format = compact ? formatCompact : formatFull;
+                return `${format(data.input)}|${format(data.output)} tok`;
+            }
             return compact
                 ? `${formatCompact(data.total)} tok`
                 : `${formatFull(data.total)} tokens`;

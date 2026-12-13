@@ -133,6 +133,13 @@ export default class OpenRouterPreferences extends ExtensionPreferences {
         settings.bind('compact', compactRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         displayGroup.add(compactRow);
 
+        const splitRow = new Adw.SwitchRow({
+            title: 'Split input/output',
+            subtitle: 'Show input|output tokens instead of the total (tokens metric only)',
+        });
+        settings.bind('split-input-output', splitRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        displayGroup.add(splitRow);
+
         const periodValues = ['today', 'week', 'last7', 'month', 'last30', 'year', 'last365'];
         const periodRow = new Adw.ComboRow({
             title: 'Reporting period',
