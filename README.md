@@ -31,7 +31,7 @@ A normal inference key cannot read usage analytics. Create a management key at
    local time or UTC.
 
 The panel shows the selected metric for the selected period, for example
-`12.3k tok`, `$0.42` or `128 req`. Click it for the prompt/completion split,
+`12.3k tok`, `$0.42` or `128 req`. Click it for the input/output token split,
 request count, cost, and refresh controls.
 
 ## How it works

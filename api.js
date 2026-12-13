@@ -140,16 +140,16 @@ export class OpenRouterClient {
     }
 
     _normalize({row, truncated}) {
-        const prompt = toNumber(row.tokens_prompt);
-        const completion = toNumber(row.tokens_completion);
+        const input = toNumber(row.tokens_prompt);
+        const output = toNumber(row.tokens_completion);
         let total = toNumber(row.tokens_total);
         if (!total)
-            total = prompt + completion;
+            total = input + output;
 
         return {
             total,
-            prompt,
-            completion,
+            input,
+            output,
             requests: toNumber(row.request_count),
             cost: toNumber(row.total_usage),
             hasRequests: row.request_count !== undefined,

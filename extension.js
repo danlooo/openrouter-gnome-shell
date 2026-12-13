@@ -209,8 +209,8 @@ export default class OpenRouterUsageExtension extends Extension {
 
         addInfo('header', 'OpenRouter usage');
         addInfo('total', 'Total: —');
-        addInfo('prompt', 'Prompt: —');
-        addInfo('completion', 'Completion: —');
+        addInfo('input', 'Input: —');
+        addInfo('output', 'Output: —');
         addInfo('requests', 'Requests: —');
         addInfo('cost', 'Cost: —');
         addInfo('updated', 'Updated: —');
@@ -508,8 +508,8 @@ export default class OpenRouterUsageExtension extends Extension {
         if (data) {
             const format = this._settings.get_boolean('compact') ? formatCompact : formatFull;
             lines.push(`Total: ${format(data.total)} tokens`);
-            lines.push(`Prompt: ${format(data.prompt)}`);
-            lines.push(`Completion: ${format(data.completion)}`);
+            lines.push(`Input: ${format(data.input)}`);
+            lines.push(`Output: ${format(data.output)}`);
             if (data.hasRequests)
                 lines.push(`Requests: ${format(data.requests)}`);
             if (data.hasCost)
@@ -546,7 +546,7 @@ export default class OpenRouterUsageExtension extends Extension {
         if (!this._keyLoaded) {
             items.total.visible = true;
             items.total.label.text = 'Loading key from GNOME Keyring…';
-            for (const key of ['prompt', 'completion', 'requests', 'cost', 'updated'])
+            for (const key of ['input', 'output', 'requests', 'cost', 'updated'])
                 items[key].visible = false;
             items.refresh.setSensitive(false);
             return;
@@ -555,7 +555,7 @@ export default class OpenRouterUsageExtension extends Extension {
         if (this._keyringError) {
             items.total.visible = true;
             items.total.label.text = 'GNOME Keyring unavailable';
-            for (const key of ['prompt', 'completion', 'requests', 'cost', 'updated'])
+            for (const key of ['input', 'output', 'requests', 'cost', 'updated'])
                 items[key].visible = false;
             items.refresh.setSensitive(false);
             return;
@@ -564,7 +564,7 @@ export default class OpenRouterUsageExtension extends Extension {
         if (!apiKey) {
             items.total.visible = true;
             items.total.label.text = 'No management API key configured';
-            for (const key of ['prompt', 'completion', 'requests', 'cost', 'updated']) {
+            for (const key of ['input', 'output', 'requests', 'cost', 'updated']) {
                 items[key].visible = false;
             }
             items.refresh.setSensitive(false);
@@ -573,16 +573,16 @@ export default class OpenRouterUsageExtension extends Extension {
 
         items.refresh.setSensitive(!this._loading);
         items.total.visible = true;
-        items.prompt.visible = Boolean(data);
-        items.completion.visible = Boolean(data);
+        items.input.visible = Boolean(data);
+        items.output.visible = Boolean(data);
         items.requests.visible = Boolean(data?.hasRequests);
         items.cost.visible = Boolean(data?.hasCost);
         items.updated.visible = Boolean(data && this._lastUpdated);
 
         if (data) {
             items.total.label.text = `Total: ${formatFull(data.total)} tokens`;
-            items.prompt.label.text = `Prompt: ${formatFull(data.prompt)}`;
-            items.completion.label.text = `Completion: ${formatFull(data.completion)}`;
+            items.input.label.text = `Input: ${formatFull(data.input)}`;
+            items.output.label.text = `Output: ${formatFull(data.output)}`;
             items.requests.label.text = `Requests: ${formatFull(data.requests)}`;
             items.cost.label.text = `Cost: ${formatCost(data.cost)}`;
             if (this._lastUpdated)
