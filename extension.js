@@ -22,6 +22,72 @@ const timeFormat = new Intl.DateTimeFormat(undefined, {
     minute: '2-digit',
 });
 
+// Reporting periods. Rolling periods include today and the preceding days.
+const PERIODS = {
+    today: {title: 'today'},
+    week: {title: 'this week'},
+    last7: {title: 'last 7 days', days: 7},
+    month: {title: 'this month'},
+    last30: {title: 'last 30 days', days: 30},
+    year: {title: 'this year'},
+    last365: {title: 'last 365 days', days: 365},
+};
+
+function startOfDay(date, local) {
+    return local
+        ? new Date(date.getFullYear(), date.getMonth(), date.getDate())
+        : new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+}
+
+function addDays(date, days, local) {
+    const result = new Date(date);
+    if (local)
+        result.setDate(result.getDate() + days);
+    else
+        result.setUTCDate(result.getUTCDate() + days);
+    return result;
+}
+
+function startOfWeek(date, local) {
+    const today = startOfDay(date, local);
+    const weekday = local ? today.getDay() : today.getUTCDay();
+    return addDays(today, -((weekday + 6) % 7), local); // Monday
+}
+
+function startOfMonth(date, local) {
+    return local
+        ? new Date(date.getFullYear(), date.getMonth(), 1)
+        : new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1));
+}
+
+function startOfYear(date, local) {
+    return local
+        ? new Date(date.getFullYear(), 0, 1)
+        : new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+}
+
+function periodRange(period, local, now = new Date()) {
+    const today = startOfDay(now, local);
+
+    switch (period) {
+    case 'week':
+        return {start: startOfWeek(now, local), end: now};
+    case 'last7':
+        return {start: addDays(today, -6, local), end: now};
+    case 'last30':
+        return {start: addDays(today, -29, local), end: now};
+    case 'last365':
+        return {start: addDays(today, -364, local), end: now};
+    case 'month':
+        return {start: startOfMonth(now, local), end: now};
+    case 'year':
+        return {start: startOfYear(now, local), end: now};
+    case 'today':
+    default:
+        return {start: today, end: now};
+    }
+}
+
 function trimDecimal(value) {
     const text = value >= 100 ? Math.round(value).toString() : value.toFixed(1);
     return text.endsWith('.0') ? text.slice(0, -2) : text;
@@ -65,7 +131,7 @@ export default class OpenRouterUsageExtension extends Extension {
         this._keyLoadSeq = 0;
         this._keyringError = null;
         this._last = null;
-        this._lastDateKey = null;
+        this._lastPeriodKey = null;
         this._lastUpdated = null;
         this._error = null;
         this._timeoutId = 0;
@@ -147,7 +213,7 @@ export default class OpenRouterUsageExtension extends Extension {
             return item;
         };
 
-        addInfo('header', 'OpenRouter usage today');
+        addInfo('header', 'OpenRouter usage');
         addInfo('total', 'Total: —');
         addInfo('prompt', 'Prompt: —');
         addInfo('completion', 'Completion: —');
@@ -168,13 +234,8 @@ export default class OpenRouterUsageExtension extends Extension {
     _connectSettings() {
         this._settingsIds.push(
             this._settings.connect('changed::key-revision', () => this._loadKey()),
-            this._settings.connect('changed::day-boundary', () => {
-                this._abortRequest();
-                this._last = null;
-                this._lastDateKey = null;
-                this._error = null;
-                this._refresh();
-            }),
+            this._settings.connect('changed::day-boundary', () => this._resetPeriod()),
+            this._settings.connect('changed::period', () => this._resetPeriod()),
             this._settings.connect('changed::refresh-interval', () => this._schedule()),
             this._settings.connect('changed::show-icon', () => this._updateDisplay()),
             this._settings.connect('changed::compact', () => this._updateDisplay()));
@@ -184,16 +245,30 @@ export default class OpenRouterUsageExtension extends Extension {
         return this._settings.get_string('day-boundary') === 'local';
     }
 
-    _dateKey() {
-        const now = new Date();
-        if (this._isLocalDay()) {
-            return `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
-        }
-        return now.toISOString().slice(0, 10);
+    _period() {
+        const value = this._settings.get_string('period');
+        return PERIODS[value] ? value : 'today';
+    }
+
+    _periodTitle() {
+        return PERIODS[this._period()].title;
+    }
+
+    _periodKey() {
+        const {start} = periodRange(this._period(), this._isLocalDay());
+        return `${this._period()}:${start.toISOString()}`;
+    }
+
+    _resetPeriod() {
+        this._abortRequest();
+        this._last = null;
+        this._lastPeriodKey = null;
+        this._error = null;
+        this._refresh();
     }
 
     _currentData() {
-        if (!this._last || this._lastDateKey !== this._dateKey())
+        if (!this._last || this._lastPeriodKey !== this._periodKey())
             return null;
         return this._last;
     }
@@ -209,7 +284,7 @@ export default class OpenRouterUsageExtension extends Extension {
         this._keyringError = null;
         this._apiKey = '';
         this._last = null;
-        this._lastDateKey = null;
+        this._lastPeriodKey = null;
         this._lastUpdated = null;
         this._error = null;
         this._updateDisplay();
@@ -247,7 +322,7 @@ export default class OpenRouterUsageExtension extends Extension {
         if (!apiKey) {
             this._abortRequest();
             this._last = null;
-            this._lastDateKey = null;
+            this._lastPeriodKey = null;
             this._lastUpdated = null;
             this._error = null;
             this._updateDisplay();
@@ -265,17 +340,19 @@ export default class OpenRouterUsageExtension extends Extension {
         }
 
         const seq = ++this._requestSeq;
+        const periodKey = this._periodKey();
+        const {start, end} = periodRange(this._period(), this._isLocalDay());
         this._inFlight = true;
         this._loading = true;
         this._error = null;
         this._updateDisplay();
 
-        this._client.fetchToday(this._isLocalDay())
+        this._client.fetchRange(start, end)
             .then(data => {
                 if (this._destroyed || seq !== this._requestSeq)
                     return;
                 this._last = data;
-                this._lastDateKey = this._dateKey();
+                this._lastPeriodKey = periodKey;
                 this._lastUpdated = new Date();
                 this._error = null;
             })
@@ -353,6 +430,7 @@ export default class OpenRouterUsageExtension extends Extension {
         const apiKey = this._apiKey;
         const data = this._currentData();
         const boundary = this._isLocalDay() ? 'local time' : 'UTC';
+        const header = `OpenRouter usage ${this._periodTitle()} (${boundary})`;
         let label;
 
         if (!this._keyLoaded) {
@@ -374,15 +452,15 @@ export default class OpenRouterUsageExtension extends Extension {
         this._label.text = label;
         this._icon.visible = this._settings.get_boolean('show-icon');
 
-        const tooltip = this._tooltipText(apiKey, data, boundary);
+        const tooltip = this._tooltipText(apiKey, data, header);
         if (typeof this._button.set_tooltip_text === 'function')
             this._button.set_tooltip_text(tooltip);
 
-        this._updateMenu(apiKey, data, boundary);
+        this._updateMenu(apiKey, data, header);
     }
 
-    _tooltipText(apiKey, data, boundary) {
-        const lines = [`OpenRouter usage today (${boundary})`];
+    _tooltipText(apiKey, data, header) {
+        const lines = [header];
 
         if (!this._keyLoaded) {
             lines.push('', 'Loading key from GNOME Keyring…');
@@ -414,7 +492,7 @@ export default class OpenRouterUsageExtension extends Extension {
         } else if (this._loading) {
             lines.push('', 'Loading…');
         } else {
-            lines.push('', 'No data for today yet.');
+            lines.push('', 'No data for this period yet.');
         }
 
         if (this._error)
@@ -423,12 +501,12 @@ export default class OpenRouterUsageExtension extends Extension {
         return lines.join('\n');
     }
 
-    _updateMenu(apiKey, data, boundary) {
+    _updateMenu(apiKey, data, header) {
         const items = this._menuItems;
         if (!items)
             return;
 
-        items.header.label.text = `OpenRouter usage today (${boundary})`;
+        items.header.label.text = header;
 
         const errorText = this._keyringError
             ? `GNOME Keyring: ${this._keyringError}`
@@ -483,7 +561,7 @@ export default class OpenRouterUsageExtension extends Extension {
         } else if (this._loading) {
             items.total.label.text = 'Loading…';
         } else {
-            items.total.label.text = 'No data for today yet';
+            items.total.label.text = 'No data for this period yet';
         }
     }
 }

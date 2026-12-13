@@ -121,10 +121,25 @@ export default class OpenRouterPreferences extends ExtensionPreferences {
         settings.bind('compact', compactRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         displayGroup.add(compactRow);
 
+        const periodValues = ['today', 'week', 'last7', 'month', 'last30', 'year', 'last365'];
+        const periodRow = new Adw.ComboRow({
+            title: 'Reporting period',
+            subtitle: 'Time span used for the token totals',
+            model: Gtk.StringList.new([
+                'Today', 'This week', 'Last 7 days', 'This month', 'Last 30 days',
+                'This year', 'Last 365 days',
+            ]),
+        });
+        periodRow.selected = Math.max(0, periodValues.indexOf(settings.get_string('period')));
+        periodRow.connect('notify::selected', () => {
+            settings.set_string('period', periodValues[periodRow.selected] ?? 'today');
+        });
+        displayGroup.add(periodRow);
+
         const dayModel = Gtk.StringList.new(['Local time', 'UTC']);
         const dayRow = new Adw.ComboRow({
             title: 'Day boundary',
-            subtitle: 'Which midnight resets the daily counter',
+            subtitle: 'Whether period boundaries follow local time or UTC',
             model: dayModel,
         });
         dayRow.selected = settings.get_string('day-boundary') === 'utc' ? 1 : 0;

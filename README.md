@@ -1,6 +1,8 @@
 # OpenRouter Usage
 
-A GNOME Shell extension that shows today's OpenRouter token usage in the top bar.
+A GNOME Shell extension that shows OpenRouter token usage in the top bar for a
+choice of reporting periods: today, this week, the last 7 days, this month, the
+last 30 days, this year, or the last 365 days.
 
 ![](screenshoot.png)
 
@@ -19,19 +21,21 @@ A normal inference key cannot read usage analytics. Create a management key at
 2. Log out and back in so GNOME Shell discovers the extension.
 3. Enable **OpenRouter Usage** in the Extensions app.
 4. Open the extension preferences and paste the management key.
-5. Optionally choose a refresh interval and whether “today” follows local time
-   or UTC.
+5. Optionally choose the reporting period, refresh interval, and whether period
+   boundaries follow local time or UTC.
 
-The panel shows the token total for the current day, for example `12.3k tok`.
+The panel shows the token total for the selected period, for example `12.3k tok`.
 Click it for the prompt/completion split, request count, cost, and refresh
 controls.
 
 ## How it works
 
 The extension calls OpenRouter's `POST /api/v1/analytics/query` endpoint with a
-UTC time range corresponding to the current local (or UTC) day. It refreshes on
-the configured interval and at midnight. The key is stored in GNOME Keyring and
-is sent only to `openrouter.ai`. The key is never written to dconf.
+time range matching the selected period. “This week” starts on Monday; rolling
+periods include today plus the preceding days. The day boundary (local time or
+UTC) is configurable. It refreshes on the configured interval and at midnight.
+The key is stored in GNOME Keyring and is sent only to `openrouter.ai`. The key
+is never written to dconf.
 
 OpenRouter's `/api/v1/activity` endpoint only returns completed UTC days, so the
 analytics endpoint is used to include usage from the current day.

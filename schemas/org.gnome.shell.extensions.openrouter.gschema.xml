@@ -14,6 +14,19 @@
       <range min="1" max="120"/>
       <summary>Refresh interval in minutes</summary>
     </key>
+    <key name="period" type="s">
+      <default>'today'</default>
+      <choices>
+        <choice value="today"/>
+        <choice value="week"/>
+        <choice value="last7"/>
+        <choice value="month"/>
+        <choice value="last30"/>
+        <choice value="year"/>
+        <choice value="last365"/>
+      </choices>
+      <summary>Reporting period shown in the panel</summary>
+    </key>
     <key name="day-boundary" type="s">
       <default>'local'</default>
       <choices>

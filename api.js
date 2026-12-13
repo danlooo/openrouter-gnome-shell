@@ -42,19 +42,14 @@ export class OpenRouterClient {
         this._session = null;
     }
 
-    async fetchToday(useLocalDay) {
+    async fetchRange(start, end) {
         if (!this._apiKey)
             throw new OpenRouterError('No management API key configured');
-
-        const now = new Date();
-        const start = useLocalDay
-            ? new Date(now.getFullYear(), now.getMonth(), now.getDate())
-            : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
 
         let lastError = null;
         for (const metrics of METRIC_SETS) {
             try {
-                const row = await this._query(metrics, start, now);
+                const row = await this._query(metrics, start, end);
                 return this._normalize(row);
             } catch (error) {
                 lastError = error;
