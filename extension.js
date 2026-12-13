@@ -233,12 +233,27 @@ export default class OpenRouterUsageExtension extends Extension {
 
     _connectSettings() {
         this._settingsIds.push(
-            this._settings.connect('changed::key-revision', () => this._loadKey()),
-            this._settings.connect('changed::day-boundary', () => this._resetPeriod()),
-            this._settings.connect('changed::period', () => this._resetPeriod()),
-            this._settings.connect('changed::refresh-interval', () => this._schedule()),
-            this._settings.connect('changed::show-icon', () => this._updateDisplay()),
-            this._settings.connect('changed::compact', () => this._updateDisplay()));
+            this._settings.connect('changed', (_settings, key) => this._onSettingChanged(key)));
+    }
+
+    _onSettingChanged(key) {
+        switch (key) {
+        case 'key-revision':
+            this._loadKey();
+            break;
+        case 'refresh-interval':
+            this._schedule();
+            this._refresh();
+            break;
+        case 'show-icon':
+        case 'compact':
+            this._updateDisplay();
+            break;
+        default:
+            // period, day-boundary: discard cached data and refetch immediately.
+            this._resetPeriod();
+            break;
+        }
     }
 
     _isLocalDay() {
