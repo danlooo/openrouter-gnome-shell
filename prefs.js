@@ -107,6 +107,18 @@ export default class OpenRouterPreferences extends ExtensionPreferences {
             title: 'Panel',
         });
 
+        const metricValues = ['tokens', 'cost', 'requests'];
+        const metricRow = new Adw.ComboRow({
+            title: 'Panel shows',
+            subtitle: 'Which value to display in the top bar',
+            model: Gtk.StringList.new(['Tokens', 'Cost (USD)', 'Requests']),
+        });
+        metricRow.selected = Math.max(0, metricValues.indexOf(settings.get_string('metric')));
+        metricRow.connect('notify::selected', () => {
+            settings.set_string('metric', metricValues[metricRow.selected] ?? 'tokens');
+        });
+        displayGroup.add(metricRow);
+
         const iconRow = new Adw.SwitchRow({
             title: 'Show icon',
             subtitle: 'Display the OpenRouter icon next to the token count',

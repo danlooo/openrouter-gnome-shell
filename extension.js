@@ -109,13 +109,7 @@ function formatFull(value) {
 }
 
 function formatCost(value) {
-    if (value <= 0)
-        return '$0.00';
-    if (value < 0.01)
-        return `$${value.toFixed(4)}`;
-    if (value < 1)
-        return `$${value.toFixed(3)}`;
-    return `$${value.toFixed(2)}`;
+    return `$${Math.max(0, value).toFixed(2)}`;
 }
 
 export default class OpenRouterUsageExtension extends Extension {
@@ -247,6 +241,7 @@ export default class OpenRouterUsageExtension extends Extension {
             break;
         case 'show-icon':
         case 'compact':
+        case 'metric':
             this._updateDisplay();
             break;
         default:
@@ -455,9 +450,7 @@ export default class OpenRouterUsageExtension extends Extension {
         } else if (!apiKey) {
             label = 'OpenRouter';
         } else if (data) {
-            label = this._settings.get_boolean('compact')
-                ? `${formatCompact(data.total)} tok`
-                : `${formatFull(data.total)} tokens`;
+            label = this._formatMetric(data);
         } else if (this._loading) {
             label = '…';
         } else {
@@ -472,6 +465,26 @@ export default class OpenRouterUsageExtension extends Extension {
             this._button.set_tooltip_text(tooltip);
 
         this._updateMenu(apiKey, data, header);
+    }
+
+    _formatMetric(data) {
+        const compact = this._settings.get_boolean('compact');
+
+        switch (this._settings.get_string('metric')) {
+        case 'cost':
+            return data.hasCost ? formatCost(data.cost) : '—';
+        case 'requests':
+            if (!data.hasRequests)
+                return '—';
+            return compact
+                ? `${formatCompact(data.requests)} req`
+                : `${formatFull(data.requests)} requests`;
+        case 'tokens':
+        default:
+            return compact
+                ? `${formatCompact(data.total)} tok`
+                : `${formatFull(data.total)} tokens`;
+        }
     }
 
     _tooltipText(apiKey, data, header) {

@@ -35,6 +35,15 @@
       </choices>
       <summary>Whether "today" follows local time or UTC</summary>
     </key>
+    <key name="metric" type="s">
+      <default>'tokens'</default>
+      <choices>
+        <choice value="tokens"/>
+        <choice value="cost"/>
+        <choice value="requests"/>
+      </choices>
+      <summary>Value shown in the top bar</summary>
+    </key>
     <key name="show-icon" type="b">
       <default>true</default>
       <summary>Show the OpenRouter icon in the top bar</summary>

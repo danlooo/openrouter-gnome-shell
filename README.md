@@ -21,12 +21,13 @@ A normal inference key cannot read usage analytics. Create a management key at
 2. Log out and back in so GNOME Shell discovers the extension.
 3. Enable **OpenRouter Usage** in the Extensions app.
 4. Open the extension preferences and paste the management key.
-5. Optionally choose the reporting period, refresh interval, and whether period
-   boundaries follow local time or UTC.
+5. Optionally choose the reporting period, whether the panel shows tokens, cost
+   (USD) or requests, the refresh interval, and whether period boundaries follow
+   local time or UTC.
 
-The panel shows the token total for the selected period, for example `12.3k tok`.
-Click it for the prompt/completion split, request count, cost, and refresh
-controls.
+The panel shows the selected metric for the selected period, for example
+`12.3k tok`, `$0.42` or `128 req`. Click it for the prompt/completion split,
+request count, cost, and refresh controls.
 
 ## How it works
 
