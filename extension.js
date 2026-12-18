@@ -22,6 +22,13 @@ const timeFormat = new Intl.DateTimeFormat(undefined, {
     minute: '2-digit',
 });
 
+// Rows of the menu summary table.
+const TABLE_PERIODS = [
+    {key: 'today', title: 'Today'},
+    {key: 'month', title: 'This month'},
+    {key: 'year', title: 'This year'},
+];
+
 // Reporting periods. Rolling periods include today and the preceding days.
 const PERIODS = {
     today: {title: 'today'},
@@ -128,6 +135,12 @@ export default class OpenRouterUsageExtension extends Extension {
         this._lastPeriodKey = null;
         this._lastUpdated = null;
         this._error = null;
+        this._table = {};
+        this._tableRows = null;
+        this._tableDayKey = null;
+        this._tableInFlight = false;
+        this._tableLoading = false;
+        this._tableSeq = 0;
         this._timeoutId = 0;
         this._destroyed = false;
         this._settingsIds = [];
@@ -142,7 +155,9 @@ export default class OpenRouterUsageExtension extends Extension {
         this._clearTimeout();
         this._requestSeq++;
         this._keyLoadSeq++;
+        this._tableSeq++;
         this._inFlight = false;
+        this._tableInFlight = false;
 
         for (const id of this._settingsIds)
             this._settings.disconnect(id);
@@ -157,6 +172,8 @@ export default class OpenRouterUsageExtension extends Extension {
         this._label = null;
         this._icon = null;
         this._menuItems = null;
+        this._tableRows = null;
+        this._table = {};
         this._settings = null;
     }
 
@@ -216,6 +233,10 @@ export default class OpenRouterUsageExtension extends Extension {
         addInfo('updated', 'Updated: —');
         addInfo('error', 'Error: —');
 
+        const table = this._createTable();
+        menu.addMenuItem(table);
+        this._menuItems.table = table;
+
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
         addAction('refresh', 'Refresh now', () => this._refresh());
@@ -223,6 +244,47 @@ export default class OpenRouterUsageExtension extends Extension {
             Gio.AppInfo.launch_default_for_uri(ACTIVITY_URL, null);
         });
         addAction('preferences', 'Preferences', () => this.openPreferences());
+    }
+
+    _createTable() {
+        const item = new PopupMenu.PopupBaseMenuItem({
+            reactive: false,
+            can_focus: false,
+        });
+
+        const grid = new Clutter.GridLayout({
+            column_spacing: 16,
+            row_spacing: 4,
+        });
+        const box = new St.Widget({layout_manager: grid, x_expand: true});
+
+        const addCell = (text, column, row, styleClass) => {
+            const label = new St.Label({
+                text,
+                style_class: styleClass,
+                x_expand: column > 0,
+                x_align: column === 0 ? Clutter.ActorAlign.START : Clutter.ActorAlign.END,
+            });
+            grid.attach(label, column, row, 1, 1);
+            return label;
+        };
+
+        addCell('', 0, 0, 'openrouter-table-header');
+        addCell('Tokens', 1, 0, 'openrouter-table-header');
+        addCell('Cost', 2, 0, 'openrouter-table-header');
+
+        this._tableRows = TABLE_PERIODS.map((period, index) => {
+            const row = index + 1;
+            addCell(period.title, 0, row, 'openrouter-table-label');
+            return {
+                key: period.key,
+                tokens: addCell('—', 1, row, 'openrouter-table-value'),
+                cost: addCell('—', 2, row, 'openrouter-table-value'),
+            };
+        });
+
+        item.add_child(box);
+        return item;
     }
 
     _connectSettings() {
@@ -274,6 +336,7 @@ export default class OpenRouterUsageExtension extends Extension {
         this._last = null;
         this._lastPeriodKey = null;
         this._error = null;
+        this._table = {};
         this._refresh();
     }
 
@@ -297,6 +360,7 @@ export default class OpenRouterUsageExtension extends Extension {
         this._lastPeriodKey = null;
         this._lastUpdated = null;
         this._error = null;
+        this._table = {};
         this._updateDisplay();
 
         let key = '';
@@ -335,19 +399,22 @@ export default class OpenRouterUsageExtension extends Extension {
             this._lastPeriodKey = null;
             this._lastUpdated = null;
             this._error = null;
+            this._table = {};
             this._updateDisplay();
             this._schedule();
             return;
         }
-
-        if (this._inFlight)
-            return;
 
         if (!this._client || this._clientKey !== apiKey) {
             this._client?.destroy();
             this._client = new OpenRouterClient(apiKey);
             this._clientKey = apiKey;
         }
+
+        this._refreshTable();
+
+        if (this._inFlight)
+            return;
 
         const seq = ++this._requestSeq;
         const periodKey = this._periodKey();
@@ -383,11 +450,68 @@ export default class OpenRouterUsageExtension extends Extension {
 
     _abortRequest() {
         this._requestSeq++;
+        this._tableSeq++;
         this._inFlight = false;
         this._loading = false;
+        this._tableInFlight = false;
+        this._tableLoading = false;
         this._client?.destroy();
         this._client = null;
         this._clientKey = null;
+    }
+
+    _refreshTable() {
+        if (this._destroyed || !this._settings || !this._client)
+            return;
+        if (!this._keyLoaded || !this._apiKey || this._tableInFlight)
+            return;
+
+        const seq = ++this._tableSeq;
+        const local = this._isLocalDay();
+        const now = new Date();
+        let pending = TABLE_PERIODS.length;
+
+        const dayKey = startOfDay(now, local).toISOString();
+        if (dayKey !== this._tableDayKey) {
+            this._table = {};
+            this._tableDayKey = dayKey;
+        }
+
+        this._tableInFlight = true;
+        this._tableLoading = true;
+
+        const settle = () => {
+            if (this._destroyed || seq !== this._tableSeq)
+                return;
+            if (--pending > 0) {
+                this._updateDisplay();
+                return;
+            }
+            this._tableInFlight = false;
+            this._tableLoading = false;
+            this._updateDisplay();
+        };
+
+        for (const period of TABLE_PERIODS) {
+            const {start, end} = periodRange(period.key, local, now);
+            this._client.fetchRange(start, end)
+                .then(data => {
+                    if (this._destroyed || seq !== this._tableSeq)
+                        return;
+                    this._table[period.key] = {data, error: null};
+                })
+                .catch(error => {
+                    if (this._destroyed || seq !== this._tableSeq)
+                        return;
+                    this._table[period.key] = {
+                        data: null,
+                        error: this._describeError(error),
+                    };
+                })
+                .finally(settle);
+        }
+
+        this._updateDisplay();
     }
 
     _describeError(error) {
@@ -550,7 +674,7 @@ export default class OpenRouterUsageExtension extends Extension {
         if (!this._keyLoaded) {
             items.total.visible = true;
             items.total.label.text = 'Loading key from GNOME Keyring…';
-            for (const key of ['input', 'output', 'requests', 'cost', 'updated'])
+            for (const key of ['input', 'output', 'requests', 'cost', 'updated', 'table'])
                 items[key].visible = false;
             items.refresh.setSensitive(false);
             return;
@@ -559,7 +683,7 @@ export default class OpenRouterUsageExtension extends Extension {
         if (this._keyringError) {
             items.total.visible = true;
             items.total.label.text = 'GNOME Keyring unavailable';
-            for (const key of ['input', 'output', 'requests', 'cost', 'updated'])
+            for (const key of ['input', 'output', 'requests', 'cost', 'updated', 'table'])
                 items[key].visible = false;
             items.refresh.setSensitive(false);
             return;
@@ -568,7 +692,7 @@ export default class OpenRouterUsageExtension extends Extension {
         if (!apiKey) {
             items.total.visible = true;
             items.total.label.text = 'No management API key configured';
-            for (const key of ['input', 'output', 'requests', 'cost', 'updated']) {
+            for (const key of ['input', 'output', 'requests', 'cost', 'updated', 'table']) {
                 items[key].visible = false;
             }
             items.refresh.setSensitive(false);
@@ -576,6 +700,8 @@ export default class OpenRouterUsageExtension extends Extension {
         }
 
         items.refresh.setSensitive(!this._loading);
+        items.table.visible = true;
+        this._updateTable();
         items.total.visible = true;
         items.input.visible = Boolean(data);
         items.output.visible = Boolean(data);
@@ -596,6 +722,27 @@ export default class OpenRouterUsageExtension extends Extension {
             items.total.label.text = 'Loading…';
         } else {
             items.total.label.text = 'No data for this period yet';
+        }
+    }
+
+    _updateTable() {
+        if (!this._tableRows)
+            return;
+
+        const format = this._settings.get_boolean('compact') ? formatCompact : formatFull;
+
+        for (const row of this._tableRows) {
+            const entry = this._table[row.key];
+            if (entry?.data) {
+                row.tokens.text = format(entry.data.total);
+                row.cost.text = entry.data.hasCost ? formatCost(entry.data.cost) : '—';
+            } else if (this._tableLoading && !entry) {
+                row.tokens.text = '…';
+                row.cost.text = '…';
+            } else {
+                row.tokens.text = '—';
+                row.cost.text = '—';
+            }
         }
     }
 }
