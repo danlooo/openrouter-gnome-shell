@@ -1069,7 +1069,7 @@ export default class OpenRouterUsageExtension extends Extension {
         if (!items)
             return;
 
-        this._headerPeriod.text = `· ${header}`;
+        this._headerPeriod.text = header;
 
         const errorText = this._keyringError
             ? `GNOME Keyring: ${this._keyringError}`
