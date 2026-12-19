@@ -61,19 +61,43 @@ const PREVIOUS_TITLES = {
     prevMonth: 'the month before',
     year: 'last year',
     prevYear: 'the year before',
-    last15m: 'the previous 15 minutes',
-    last30m: 'the previous 30 minutes',
-    last1h: 'the previous hour',
-    last3h: 'the previous 3 hours',
-    last24h: 'the previous 24 hours',
-    last48h: 'the previous 48 hours',
-    last7: 'the previous 7 days',
-    last30: 'the previous 30 days',
-    last365: 'the previous 365 days',
+    last15m: 'prev 15 min',
+    last30m: 'prev 30 min',
+    last1h: 'prev 1 h',
+    last3h: 'prev 3 h',
+    last24h: 'prev 24 h',
+    last48h: 'prev 48 h',
+    last7: 'prev 7 d',
+    last30: 'prev 30 d',
+    last365: 'prev 365 d',
 };
 
 export function previousPeriodTitle(period) {
     return PREVIOUS_TITLES[period] ?? 'the previous period';
+}
+
+const SUMMARY_TITLES = {
+    today: 'today',
+    yesterday: 'yesterday',
+    week: 'this week',
+    prevWeek: 'last week',
+    month: 'this month',
+    prevMonth: 'last month',
+    year: 'this year',
+    prevYear: 'last year',
+    last15m: 'past 15 min',
+    last30m: 'past 30 min',
+    last1h: 'past 1 h',
+    last3h: 'past 3 h',
+    last24h: 'past 24 h',
+    last48h: 'past 48 h',
+    last7: 'past 7 d',
+    last30: 'past 30 d',
+    last365: 'past 365 d',
+};
+
+export function periodSummaryTitle(period) {
+    return SUMMARY_TITLES[period] ?? 'in this period';
 }
 
 function addMonthsClamped(date, months, local) {

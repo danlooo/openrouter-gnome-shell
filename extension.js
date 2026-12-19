@@ -19,6 +19,7 @@ import {
     PERIODS,
     periodGranularity,
     periodRange,
+    periodSummaryTitle,
     previousPeriodRange,
     previousPeriodTitle,
     startOfDay,
@@ -131,7 +132,6 @@ export default class OpenRouterUsageExtension extends Extension {
         this._chart = null;
         this._chartStartLabel = null;
         this._chartEndLabel = null;
-        this._headerPeriod = null;
         this._currency = null;
         this._rate = null;
         this._ratePending = false;
@@ -198,7 +198,6 @@ export default class OpenRouterUsageExtension extends Extension {
         this._chart = null;
         this._chartStartLabel = null;
         this._chartEndLabel = null;
-        this._headerPeriod = null;
         this._updatedLabel = null;
         this._menuItems = null;
         this._series = null;
@@ -255,16 +254,7 @@ export default class OpenRouterUsageExtension extends Extension {
             return item;
         };
 
-        const header = addInfo('header', 'OpenRouter usage');
-        this._headerPeriod = new St.Label({
-            text: '',
-            style_class: 'openrouter-header-period',
-            x_expand: true,
-            x_align: Clutter.ActorAlign.END,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        header.add_child(this._headerPeriod);
-
+        addInfo('header', 'OpenRouter usage');
         addInfo('status', 'Total: —');
 
         const chartItem = new PopupMenu.PopupBaseMenuItem({
@@ -934,7 +924,7 @@ export default class OpenRouterUsageExtension extends Extension {
         if (typeof this._button.set_tooltip_text === 'function')
             this._button.set_tooltip_text(tooltip);
 
-        this._updateMenu(apiKey, data, header);
+        this._updateMenu(apiKey, data);
     }
 
     _formatMetric(data) {
@@ -992,7 +982,7 @@ export default class OpenRouterUsageExtension extends Extension {
         }
     }
 
-    _deltaText(current, previous) {
+    _comparisonText(current, previous) {
         if (!current || !previous)
             return '';
 
@@ -1002,21 +992,19 @@ export default class OpenRouterUsageExtension extends Extension {
             return '';
 
         const delta = value - before;
+        const reference = previousPeriodTitle(this._period());
         if (Math.abs(delta) < 1e-9)
-            return 'no change vs prev period';
+            return `same as ${reference}`;
 
-        const arrow = delta > 0 ? '↑' : '↓';
-        const absolute = this._formatDeltaValue(Math.abs(delta));
-        const percent = before !== 0
-            ? ` (${Math.abs(delta / before * 100).toFixed(1)}%)`
-            : '';
-        return `${arrow} ${absolute}${percent} vs ${previousPeriodTitle(this._period())}`;
+        const word = delta > 0 ? 'more' : 'less';
+        return `${this._formatDeltaValue(Math.abs(delta))} ${word} than ${reference}`;
     }
 
     _summaryText(data) {
         const value = this._formatMetric(data);
-        const delta = this._deltaText(data, this._currentPrevious());
-        return delta ? `${value}  ${delta}` : value;
+        const title = periodSummaryTitle(this._period());
+        const delta = this._comparisonText(data, this._currentPrevious());
+        return delta ? `${value} ${title} (${delta})` : `${value} ${title}`;
     }
 
     _tooltipText(apiKey, data, header) {
@@ -1064,12 +1052,10 @@ export default class OpenRouterUsageExtension extends Extension {
         return lines.join('\n');
     }
 
-    _updateMenu(apiKey, data, header) {
+    _updateMenu(apiKey, data) {
         const items = this._menuItems;
         if (!items)
             return;
-
-        this._headerPeriod.text = header;
 
         const errorText = this._keyringError
             ? `GNOME Keyring: ${this._keyringError}`
