@@ -18,11 +18,21 @@
       <default>'today'</default>
       <choices>
         <choice value="today"/>
+        <choice value="yesterday"/>
         <choice value="week"/>
-        <choice value="last7"/>
+        <choice value="prevWeek"/>
         <choice value="month"/>
-        <choice value="last30"/>
+        <choice value="prevMonth"/>
         <choice value="year"/>
+        <choice value="prevYear"/>
+        <choice value="last15m"/>
+        <choice value="last30m"/>
+        <choice value="last1h"/>
+        <choice value="last3h"/>
+        <choice value="last24h"/>
+        <choice value="last48h"/>
+        <choice value="last7"/>
+        <choice value="last30"/>
         <choice value="last365"/>
       </choices>
       <summary>Reporting period shown in the panel</summary>

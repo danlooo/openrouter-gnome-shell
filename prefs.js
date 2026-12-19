@@ -162,13 +162,20 @@ export default class OpenRouterPreferences extends ExtensionPreferences {
         settings.bind('compact', compactRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         displayGroup.add(compactRow);
 
-        const periodValues = ['today', 'week', 'last7', 'month', 'last30', 'year', 'last365'];
+        const periodValues = [
+            'today', 'yesterday', 'week', 'prevWeek', 'month', 'prevMonth',
+            'year', 'prevYear', 'last15m', 'last30m', 'last1h', 'last3h',
+            'last24h', 'last48h', 'last7', 'last30', 'last365',
+        ];
         const periodRow = new Adw.ComboRow({
             title: 'Reporting period',
             subtitle: 'Time span used for the token totals',
             model: Gtk.StringList.new([
-                'Today', 'This week', 'Last 7 days', 'This month', 'Last 30 days',
-                'This year', 'Last 365 days',
+                'Today', 'Yesterday', 'This week', 'Previous week',
+                'This month', 'Previous month', 'This year', 'Previous year',
+                'Past 15 minutes', 'Past 30 minutes', 'Past 1 hour',
+                'Past 3 hours', 'Past 24 hours', 'Past 48 hours',
+                'Past 7 days', 'Past 30 days', 'Past 365 days',
             ]),
         });
         periodRow.selected = Math.max(0, periodValues.indexOf(settings.get_string('period')));

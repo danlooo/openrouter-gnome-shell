@@ -1,8 +1,10 @@
 # OpenRouter Usage
 
 A GNOME Shell extension that shows OpenRouter token usage in the top bar for a
-choice of reporting periods: today, this week, the last 7 days, this month, the
-last 30 days, this year, or the last 365 days.
+choice of reporting periods: today, yesterday, this week, the previous week,
+this month, the previous month, this year, the previous year, or the past 15
+minutes, 30 minutes, 1 hour, 3 hours, 24 hours, 48 hours, 7 days, 30 days, or
+365 days.
 
 > [!WARNING]
 > **Experimental software.** This extension is provided “as is”, without
@@ -42,9 +44,11 @@ the GNOME region setting or the system locale, and can be changed to any ISO
 ## How it works
 
 The extension calls OpenRouter's `POST /api/v1/analytics/query` endpoint with a
-time range matching the selected period. “This week” starts on Monday; rolling
-periods include today plus the preceding days. The day boundary (local time or
-UTC) is configurable. It refreshes on the configured interval and at midnight.
+time range matching the selected period. “This week” starts on Monday;
+day-based rolling periods include today plus the preceding days, while sub-day
+rolling periods are exact offsets from the current time. The day boundary
+(local time or UTC) is configurable. It refreshes on the configured interval and
+at midnight.
 The key is stored in GNOME Keyring and is sent only to `openrouter.ai`. The key
 is never written to dconf. If the selected cost currency is not USD, the
 extension also fetches USD exchange rates; no key or usage data is sent.

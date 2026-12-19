@@ -14,6 +14,7 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {OpenRouterClient, OpenRouterError} from './api.js';
 import {detectLocalCurrency, ExchangeRates, formatMoney} from './currency.js';
 import {lookupSecret} from './keyring.js';
+import {PERIODS, periodRange, startOfDay} from './periods.js';
 
 const ACTIVITY_URL = 'https://openrouter.ai/activity';
 const RATE_MAX_AGE_MS = 6 * 60 * 60 * 1000;
@@ -30,72 +31,6 @@ const TABLE_PERIODS = [
     {key: 'month', title: 'This month'},
     {key: 'year', title: 'This year'},
 ];
-
-// Reporting periods. Rolling periods include today and the preceding days.
-const PERIODS = {
-    today: {title: 'today'},
-    week: {title: 'this week'},
-    last7: {title: 'last 7 days', days: 7},
-    month: {title: 'this month'},
-    last30: {title: 'last 30 days', days: 30},
-    year: {title: 'this year'},
-    last365: {title: 'last 365 days', days: 365},
-};
-
-function startOfDay(date, local) {
-    return local
-        ? new Date(date.getFullYear(), date.getMonth(), date.getDate())
-        : new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-}
-
-function addDays(date, days, local) {
-    const result = new Date(date);
-    if (local)
-        result.setDate(result.getDate() + days);
-    else
-        result.setUTCDate(result.getUTCDate() + days);
-    return result;
-}
-
-function startOfWeek(date, local) {
-    const today = startOfDay(date, local);
-    const weekday = local ? today.getDay() : today.getUTCDay();
-    return addDays(today, -((weekday + 6) % 7), local); // Monday
-}
-
-function startOfMonth(date, local) {
-    return local
-        ? new Date(date.getFullYear(), date.getMonth(), 1)
-        : new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1));
-}
-
-function startOfYear(date, local) {
-    return local
-        ? new Date(date.getFullYear(), 0, 1)
-        : new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
-}
-
-function periodRange(period, local, now = new Date()) {
-    const today = startOfDay(now, local);
-
-    switch (period) {
-    case 'week':
-        return {start: startOfWeek(now, local), end: now};
-    case 'last7':
-        return {start: addDays(today, -6, local), end: now};
-    case 'last30':
-        return {start: addDays(today, -29, local), end: now};
-    case 'last365':
-        return {start: addDays(today, -364, local), end: now};
-    case 'month':
-        return {start: startOfMonth(now, local), end: now};
-    case 'year':
-        return {start: startOfYear(now, local), end: now};
-    case 'today':
-    default:
-        return {start: today, end: now};
-    }
-}
 
 function trimDecimal(value) {
     const text = value >= 100 ? Math.round(value).toString() : value.toFixed(1);
@@ -389,8 +324,10 @@ export default class OpenRouterUsageExtension extends Extension {
     }
 
     _periodKey() {
-        const {start} = periodRange(this._period(), this._isLocalDay());
-        return `${this._period()}:${start.toISOString()}`;
+        // Rolling sub-day ranges start at the current minute, so anchor the
+        // cache key to the day instead of the range start.
+        const day = startOfDay(new Date(), this._isLocalDay()).toISOString();
+        return `${this._period()}:${day}`;
     }
 
     _resetPeriod() {
