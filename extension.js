@@ -118,7 +118,9 @@ export default class OpenRouterUsageExtension extends Extension {
         this._button = null;
         this._label = null;
         this._icon = null;
+        this._updatedLabel = null;
         this._menuItems = null;
+        this._detailRows = null;
         this._tableRows = null;
         this._table = {};
         this._settings = null;
@@ -172,17 +174,33 @@ export default class OpenRouterUsageExtension extends Extension {
         };
 
         addInfo('header', 'OpenRouter usage');
-        addInfo('total', 'Total: —');
-        addInfo('input', 'Input: —');
-        addInfo('output', 'Output: —');
-        addInfo('requests', 'Requests: —');
-        addInfo('cost', 'Cost: —');
-        addInfo('updated', 'Updated: —');
-        addInfo('error', 'Error: —');
+        addInfo('status', 'Total: —');
+
+        const details = this._createDetailsTable();
+        menu.addMenuItem(details);
+        this._menuItems.details = details;
 
         const table = this._createTable();
         menu.addMenuItem(table);
         this._menuItems.table = table;
+
+        const updated = new PopupMenu.PopupBaseMenuItem({
+            reactive: false,
+            can_focus: false,
+        });
+        this._updatedLabel = new St.Label({
+            text: '',
+            style_class: 'openrouter-updated',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.END,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        updated.add_child(this._updatedLabel);
+        updated.visible = false;
+        menu.addMenuItem(updated);
+        this._menuItems.updated = updated;
+
+        addInfo('error', 'Error: —');
 
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
@@ -191,6 +209,47 @@ export default class OpenRouterUsageExtension extends Extension {
             Gio.AppInfo.launch_default_for_uri(ACTIVITY_URL, null);
         });
         addAction('preferences', 'Preferences', () => this.openPreferences());
+    }
+
+    _createDetailsTable() {
+        const item = new PopupMenu.PopupBaseMenuItem({
+            reactive: false,
+            can_focus: false,
+        });
+
+        const grid = new Clutter.GridLayout({
+            column_spacing: 16,
+            row_spacing: 4,
+        });
+        const box = new St.Widget({layout_manager: grid, x_expand: true});
+
+        const addCell = (text, column, row, styleClass) => {
+            const label = new St.Label({
+                text,
+                style_class: styleClass,
+                x_expand: column > 0,
+                x_align: column === 0 ? Clutter.ActorAlign.START : Clutter.ActorAlign.END,
+            });
+            grid.attach(label, column, row, 1, 1);
+            return label;
+        };
+
+        const addRow = (key, title, row) => {
+            const label = addCell(title, 0, row, 'openrouter-table-label');
+            const value = addCell('—', 1, row, 'openrouter-table-value');
+            return {label, value};
+        };
+
+        this._detailRows = {
+            total: addRow('total', 'Total tokens', 0),
+            input: addRow('input', 'Input tokens', 1),
+            output: addRow('output', 'Output tokens', 2),
+            requests: addRow('requests', 'Requests', 3),
+            cost: addRow('cost', 'Cost', 4),
+        };
+
+        item.add_child(box);
+        return item;
     }
 
     _createTable() {
@@ -677,58 +736,79 @@ export default class OpenRouterUsageExtension extends Extension {
         items.error.visible = Boolean(errorText);
         items.error.label.text = `Error: ${errorText ?? ''}`;
 
+        const setStatus = text => {
+            items.status.visible = Boolean(text);
+            items.status.label.text = text ?? '';
+        };
+
+        const setUpdated = text => {
+            this._updatedLabel.text = text ?? '';
+            items.updated.visible = Boolean(text);
+        };
+
+        const hideTables = () => {
+            items.details.visible = false;
+            items.table.visible = false;
+            setUpdated('');
+        };
+
         if (!this._keyLoaded) {
-            items.total.visible = true;
-            items.total.label.text = 'Loading key from GNOME Keyring…';
-            for (const key of ['input', 'output', 'requests', 'cost', 'updated', 'table'])
-                items[key].visible = false;
+            setStatus('Loading key from GNOME Keyring…');
+            hideTables();
             items.refresh.setSensitive(false);
             return;
         }
 
         if (this._keyringError) {
-            items.total.visible = true;
-            items.total.label.text = 'GNOME Keyring unavailable';
-            for (const key of ['input', 'output', 'requests', 'cost', 'updated', 'table'])
-                items[key].visible = false;
+            setStatus('GNOME Keyring unavailable');
+            hideTables();
             items.refresh.setSensitive(false);
             return;
         }
 
         if (!apiKey) {
-            items.total.visible = true;
-            items.total.label.text = 'No management API key configured';
-            for (const key of ['input', 'output', 'requests', 'cost', 'updated', 'table']) {
-                items[key].visible = false;
-            }
+            setStatus('No management API key configured');
+            hideTables();
             items.refresh.setSensitive(false);
             return;
         }
 
+        setStatus(!data && !this._loading ? 'No data for this period yet' : '');
         items.refresh.setSensitive(!this._loading);
+        items.details.visible = true;
         items.table.visible = true;
+        this._updateDetails(data);
         this._updateTable();
-        items.total.visible = true;
-        items.input.visible = Boolean(data);
-        items.output.visible = Boolean(data);
-        items.requests.visible = Boolean(data?.hasRequests);
-        items.cost.visible = Boolean(data?.hasCost);
-        items.updated.visible = Boolean(data && this._lastUpdated);
 
-        if (data) {
-            const format = this._settings.get_boolean('compact') ? formatCompact : formatFull;
-            items.total.label.text = `Total tokens: ${format(data.total)}`;
-            items.input.label.text = `Input tokens: ${format(data.input)}`;
-            items.output.label.text = `Output tokens: ${format(data.output)}`;
-            items.requests.label.text = `Requests: ${format(data.requests)}`;
-            items.cost.label.text = `Cost: ${this._formatCost(data.cost)}`;
-            if (this._lastUpdated)
-                items.updated.label.text = `Updated: ${timeFormat.format(this._lastUpdated)}`;
-        } else if (this._loading) {
-            items.total.label.text = 'Loading…';
-        } else {
-            items.total.label.text = 'No data for this period yet';
-        }
+        setUpdated(data && this._lastUpdated
+            ? `Updated: ${timeFormat.format(this._lastUpdated)}`
+            : '');
+    }
+
+    _updateDetails(data) {
+        const rows = this._detailRows;
+        if (!rows)
+            return;
+
+        const format = this._settings.get_boolean('compact') ? formatCompact : formatFull;
+        const placeholder = this._loading ? '…' : '—';
+
+        for (const key of ['total', 'input', 'output'])
+            rows[key].value.text = data ? format(data[key]) : placeholder;
+
+        rows.requests.value.text = data?.hasRequests ? format(data.requests) : '—';
+        rows.cost.value.text = data?.hasCost ? this._formatCost(data.cost) : '—';
+
+        this._setDetailRowVisible(rows.total, true);
+        this._setDetailRowVisible(rows.input, true);
+        this._setDetailRowVisible(rows.output, true);
+        this._setDetailRowVisible(rows.requests, Boolean(data?.hasRequests));
+        this._setDetailRowVisible(rows.cost, Boolean(data?.hasCost));
+    }
+
+    _setDetailRowVisible(row, visible) {
+        row.label.visible = visible;
+        row.value.visible = visible;
     }
 
     _updateTable() {

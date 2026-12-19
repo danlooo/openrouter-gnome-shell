@@ -10,3 +10,8 @@
 .openrouter-table-value {
     font-feature-settings: "tnum";
 }
+
+.openrouter-updated {
+    font-size: 0.85em;
+    opacity: 0.7;
+}
