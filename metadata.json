@@ -1,7 +1,7 @@
 {
   "uuid": "openrouter@danlooo.github.io",
   "name": "OpenRouter Usage",
-  "description": "Shows OpenRouter token usage, cost (USD) or request count in the top bar for today, this week, the last 7 days, this month, the last 30 days, this year, or the last 365 days.\n\nRequires a read-only management API key with analytics read access; read/write access is not needed. The key is stored in GNOME Keyring and sent only to openrouter.ai.\n\nExperimental software, provided \"as is\", without warranty of any kind.",
+  "description": "Shows OpenRouter token usage, cost (in your currency) or request count in the top bar for today, this week, the last 7 days, this month, the last 30 days, this year, or the last 365 days.\n\nRequires a read-only management API key with analytics read access; read/write access is not needed. The key is stored in GNOME Keyring and sent only to openrouter.ai.\n\nExperimental software, provided \"as is\", without warranty of any kind.",
   "shell-version": [
     "45",
     "46",

@@ -8,6 +8,7 @@ import Gtk from 'gi://Gtk';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
+import {CURRENCIES, currencyName, detectLocalCurrency} from './currency.js';
 import {
     clearSecretSync,
     lookupSecretSync,
@@ -111,13 +112,41 @@ export default class OpenRouterPreferences extends ExtensionPreferences {
         const metricRow = new Adw.ComboRow({
             title: 'Panel shows',
             subtitle: 'Which value to display in the top bar',
-            model: Gtk.StringList.new(['Total tokens', 'Input/output tokens', 'Cost (USD)', 'Requests']),
+            model: Gtk.StringList.new(['Total tokens', 'Input/output tokens', 'Cost', 'Requests']),
         });
         metricRow.selected = Math.max(0, metricValues.indexOf(settings.get_string('metric')));
         metricRow.connect('notify::selected', () => {
             settings.set_string('metric', metricValues[metricRow.selected] ?? 'tokens');
         });
         displayGroup.add(metricRow);
+
+        const localCurrency = detectLocalCurrency();
+        const currencyValues = ['auto', ...CURRENCIES];
+        const currencyModel = Gtk.StringList.new([
+            `Local currency (${localCurrency})`,
+            ...CURRENCIES.map(code => `${code} — ${currencyName(code)}`),
+        ]);
+        const currencyRow = new Adw.ComboRow({
+            title: 'Cost currency',
+            subtitle: `Converted from USD using daily exchange rates. ` +
+                `Local currency: ${localCurrency}`,
+            model: currencyModel,
+            // ComboRow filters on this expression; without it the search
+            // entry does nothing, even though it is shown.
+            expression: Gtk.PropertyExpression.new(Gtk.StringObject, null, 'string'),
+        });
+        if (Adw.ComboRow.find_property('enable-search'))
+            currencyRow.set_property('enable-search', true);
+        if (Adw.ComboRow.find_property('search-match-mode')) {
+            currencyRow.set_property('search-match-mode',
+                Gtk.StringFilterMatchMode.SUBSTRING);
+        }
+        currencyRow.selected = Math.max(0,
+            currencyValues.indexOf(settings.get_string('currency')));
+        currencyRow.connect('notify::selected', () => {
+            settings.set_string('currency', currencyValues[currencyRow.selected] ?? 'auto');
+        });
+        displayGroup.add(currencyRow);
 
         const iconRow = new Adw.SwitchRow({
             title: 'Show icon',

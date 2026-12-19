@@ -27,12 +27,17 @@ A normal inference key cannot read usage analytics. Create a management key at
 3. Enable **OpenRouter Usage** in the Extensions app.
 4. Open the extension preferences and paste the management key.
 5. Optionally choose the reporting period, whether the panel shows tokens, cost
-   (USD) or requests, the refresh interval, and whether period boundaries follow
-   local time or UTC.
+   or requests, the cost currency, the refresh interval, and whether period
+   boundaries follow local time or UTC.
 
 The panel shows the selected metric for the selected period, for example
 `12.3k tok`, `$0.42` or `128 req`. Click it for the input/output token split,
 request count, cost, and refresh controls.
+
+Costs are reported by OpenRouter in US dollars. The default currency follows
+the GNOME region setting or the system locale, and can be changed to any ISO
+4217 currency. Amounts are converted with daily exchange rates from
+<https://www.exchangerate-api.com> (`open.er-api.com`).
 
 ## How it works
 
@@ -41,7 +46,8 @@ time range matching the selected period. “This week” starts on Monday; rolli
 periods include today plus the preceding days. The day boundary (local time or
 UTC) is configurable. It refreshes on the configured interval and at midnight.
 The key is stored in GNOME Keyring and is sent only to `openrouter.ai`. The key
-is never written to dconf.
+is never written to dconf. If the selected cost currency is not USD, the
+extension also fetches USD exchange rates; no key or usage data is sent.
 
 OpenRouter's `/api/v1/activity` endpoint only returns completed UTC days, so the
 analytics endpoint is used to include usage from the current day.

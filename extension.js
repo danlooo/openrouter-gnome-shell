@@ -12,9 +12,11 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {OpenRouterClient, OpenRouterError} from './api.js';
+import {detectLocalCurrency, ExchangeRates, formatMoney} from './currency.js';
 import {lookupSecret} from './keyring.js';
 
 const ACTIVITY_URL = 'https://openrouter.ai/activity';
+const RATE_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 
 const numberFormat = new Intl.NumberFormat();
 const timeFormat = new Intl.DateTimeFormat(undefined, {
@@ -115,10 +117,6 @@ function formatFull(value) {
     return numberFormat.format(Math.round(value));
 }
 
-function formatCost(value) {
-    return `$${Math.max(0, value).toFixed(2)}`;
-}
-
 export default class OpenRouterUsageExtension extends Extension {
     enable() {
         this._settings = this.getSettings();
@@ -141,12 +139,22 @@ export default class OpenRouterUsageExtension extends Extension {
         this._tableInFlight = false;
         this._tableLoading = false;
         this._tableSeq = 0;
+        this._currency = null;
+        this._rate = null;
+        this._ratePending = false;
+        this._rateError = null;
+        this._rateFetchedAt = 0;
+        this._rateSeq = 0;
+        this._rates = null;
         this._timeoutId = 0;
         this._destroyed = false;
         this._settingsIds = [];
 
         this._buildIndicator();
         this._connectSettings();
+        this._rates = new ExchangeRates();
+        this._resolveCurrency();
+        this._loadRate();
         this._loadKey();
     }
 
@@ -156,12 +164,16 @@ export default class OpenRouterUsageExtension extends Extension {
         this._requestSeq++;
         this._keyLoadSeq++;
         this._tableSeq++;
+        this._rateSeq++;
         this._inFlight = false;
         this._tableInFlight = false;
 
         for (const id of this._settingsIds)
             this._settings.disconnect(id);
         this._settingsIds = [];
+
+        this._rates?.destroy();
+        this._rates = null;
 
         this._client?.destroy();
         this._client = null;
@@ -301,6 +313,11 @@ export default class OpenRouterUsageExtension extends Extension {
             this._schedule();
             this._refresh();
             break;
+        case 'currency':
+            this._resolveCurrency();
+            this._loadRate();
+            this._updateDisplay();
+            break;
         case 'show-icon':
         case 'compact':
         case 'metric':
@@ -315,6 +332,51 @@ export default class OpenRouterUsageExtension extends Extension {
 
     _isLocalDay() {
         return this._settings.get_string('day-boundary') === 'local';
+    }
+
+    _resolveCurrency() {
+        if (!this._settings)
+            return;
+
+        const value = this._settings.get_string('currency');
+        const currency = !value || value === 'auto' ? detectLocalCurrency() : value;
+        if (currency === this._currency)
+            return;
+
+        this._rateSeq++;
+        this._currency = currency;
+        this._rate = currency === 'USD' ? 1 : null;
+        this._rateFetchedAt = currency === 'USD' ? Date.now() : 0;
+        this._ratePending = currency !== 'USD';
+        this._rateError = null;
+    }
+
+    async _loadRate() {
+        const currency = this._currency;
+        if (!currency || currency === 'USD' || this._rate)
+            return;
+
+        const seq = ++this._rateSeq;
+        this._ratePending = true;
+        const rate = await this._rates.getRate(currency);
+        if (this._destroyed || seq !== this._rateSeq)
+            return;
+
+        this._ratePending = false;
+        this._rate = rate;
+        this._rateFetchedAt = rate == null ? 0 : Date.now();
+        this._rateError = rate == null
+            ? `No exchange rate for ${currency}; showing US dollars`
+            : null;
+        this._updateDisplay();
+    }
+
+    _formatCost(value) {
+        if (this._ratePending)
+            return '…';
+        if (!this._rate)
+            return formatMoney(value, 'USD');
+        return formatMoney(value * this._rate, this._currency);
     }
 
     _period() {
@@ -386,6 +448,11 @@ export default class OpenRouterUsageExtension extends Extension {
             return;
 
         this._clearTimeout();
+        this._resolveCurrency();
+        if (this._currency !== 'USD' && this._rate &&
+            Date.now() - this._rateFetchedAt > RATE_MAX_AGE_MS)
+            this._rate = null;
+        this._loadRate();
 
         if (!this._keyLoaded) {
             this._updateDisplay();
@@ -596,7 +663,7 @@ export default class OpenRouterUsageExtension extends Extension {
 
         switch (this._settings.get_string('metric')) {
         case 'cost':
-            return data.hasCost ? formatCost(data.cost) : '—';
+            return data.hasCost ? this._formatCost(data.cost) : '—';
         case 'requests':
             if (!data.hasRequests)
                 return '—';
@@ -641,7 +708,7 @@ export default class OpenRouterUsageExtension extends Extension {
             if (data.hasRequests)
                 lines.push(`Requests: ${format(data.requests)}`);
             if (data.hasCost)
-                lines.push(`Cost: ${formatCost(data.cost)}`);
+                lines.push(`Cost: ${this._formatCost(data.cost)}`);
             if (data.truncated)
                 lines.push('Warning: results were truncated');
             if (this._lastUpdated)
@@ -654,6 +721,8 @@ export default class OpenRouterUsageExtension extends Extension {
 
         if (this._error)
             lines.push('', `Error: ${this._error}`);
+        if (this._rateError && data?.hasCost)
+            lines.push('', this._rateError);
 
         return lines.join('\n');
     }
@@ -715,7 +784,7 @@ export default class OpenRouterUsageExtension extends Extension {
             items.input.label.text = `Input tokens: ${format(data.input)}`;
             items.output.label.text = `Output tokens: ${format(data.output)}`;
             items.requests.label.text = `Requests: ${format(data.requests)}`;
-            items.cost.label.text = `Cost: ${formatCost(data.cost)}`;
+            items.cost.label.text = `Cost: ${this._formatCost(data.cost)}`;
             if (this._lastUpdated)
                 items.updated.label.text = `Updated: ${timeFormat.format(this._lastUpdated)}`;
         } else if (this._loading) {
@@ -735,7 +804,7 @@ export default class OpenRouterUsageExtension extends Extension {
             const entry = this._table[row.key];
             if (entry?.data) {
                 row.tokens.text = format(entry.data.total);
-                row.cost.text = entry.data.hasCost ? formatCost(entry.data.cost) : '—';
+                row.cost.text = entry.data.hasCost ? this._formatCost(entry.data.cost) : '—';
             } else if (this._tableLoading && !entry) {
                 row.tokens.text = '…';
                 row.cost.text = '…';

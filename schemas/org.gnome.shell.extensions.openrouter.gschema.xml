@@ -53,5 +53,14 @@
       <default>true</default>
       <summary>Use compact numbers in the top bar</summary>
     </key>
+    <key name="currency" type="s">
+      <default>'auto'</default>
+      <summary>Currency used to display costs</summary>
+      <description>
+        An ISO 4217 currency code, or "auto" to use the currency of the
+        GNOME region setting or system locale. OpenRouter reports costs in
+        US dollars; other currencies are converted using daily exchange rates.
+      </description>
+    </key>
   </schema>
 </schemalist>
