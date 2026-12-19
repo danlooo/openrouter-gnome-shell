@@ -33,8 +33,9 @@ A normal inference key cannot read usage analytics. Create a management key at
    boundaries follow local time or UTC.
 
 The panel shows the selected metric for the selected period, for example
-`12.3k tok`, `$0.42` or `128 req`. Click it for the input/output token split,
-request count, cost, and refresh controls.
+`12.3k tok`, `$0.42` or `128 req`. Click it for the same value with its absolute
+and percentage change versus the previous period, a chart of the selected
+metric over the selected period, the summary table, and refresh controls.
 
 Costs are reported by OpenRouter in US dollars. The default currency follows
 the GNOME region setting or the system locale, and can be changed to any ISO
@@ -44,7 +45,9 @@ the GNOME region setting or the system locale, and can be changed to any ISO
 ## How it works
 
 The extension calls OpenRouter's `POST /api/v1/analytics/query` endpoint with a
-time range matching the selected period. “This week” starts on Monday;
+time range matching the selected period, and uses the API's granularity
+parameter for the chart buckets (minutes, hours, days, or months depending on
+the period). “This week” starts on Monday;
 day-based rolling periods include today plus the preceding days, while sub-day
 rolling periods are exact offsets from the current time. The day boundary
 (local time or UTC) is configurable. It refreshes on the configured interval and

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // SPDX-FileCopyrightText: 2026 danlooo
 
+import cairo from 'gi://cairo';
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -14,10 +15,54 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {OpenRouterClient, OpenRouterError} from './api.js';
 import {detectLocalCurrency, ExchangeRates, formatMoney} from './currency.js';
 import {lookupSecret} from './keyring.js';
-import {PERIODS, periodRange, startOfDay} from './periods.js';
+import {
+    PERIODS,
+    periodGranularity,
+    periodRange,
+    previousPeriodRange,
+    startOfDay,
+} from './periods.js';
 
 const ACTIVITY_URL = 'https://openrouter.ai/activity';
 const RATE_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+
+// GNOME's standard accent palette, used for the usage chart. The setting is
+// read from GSettings rather than St.Settings, whose accent_color can lag
+// behind the user's choice until the shell restarts.
+const ACCENT_COLORS = {
+    blue: [0x35, 0x84, 0xe4],
+    teal: [0x21, 0x90, 0xa4],
+    green: [0x3a, 0x94, 0x4a],
+    yellow: [0xc8, 0x88, 0x00],
+    orange: [0xed, 0x5b, 0x00],
+    red: [0xe6, 0x2d, 0x42],
+    pink: [0xd5, 0x61, 0x99],
+    purple: [0x91, 0x41, 0xac],
+    slate: [0x6f, 0x83, 0x96],
+};
+
+function accentColor() {
+    try {
+        const settings = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
+        if (settings.settings_schema.has_key('accent-color')) {
+            const name = settings.get_string('accent-color');
+            if (ACCENT_COLORS[name])
+                return ACCENT_COLORS[name];
+        }
+    } catch {
+        // Accent color support was added in GNOME 47; use blue before that.
+    }
+    return ACCENT_COLORS.blue;
+}
+
+function verticalBox() {
+    const box = new St.BoxLayout({x_expand: true});
+    if (St.BoxLayout.find_property('orientation'))
+        box.orientation = Clutter.Orientation.VERTICAL;
+    else
+        box.vertical = true; // GNOME 45–50
+    return box;
+}
 
 const numberFormat = new Intl.NumberFormat();
 const timeFormat = new Intl.DateTimeFormat(undefined, {
@@ -74,6 +119,18 @@ export default class OpenRouterUsageExtension extends Extension {
         this._tableInFlight = false;
         this._tableLoading = false;
         this._tableSeq = 0;
+        this._series = null;
+        this._seriesPeriodKey = null;
+        this._seriesInFlight = false;
+        this._seriesSeq = 0;
+        this._previous = null;
+        this._previousPeriodKey = null;
+        this._previousInFlight = false;
+        this._previousSeq = 0;
+        this._chart = null;
+        this._chartMaxLabel = null;
+        this._chartStartLabel = null;
+        this._chartEndLabel = null;
         this._currency = null;
         this._rate = null;
         this._ratePending = false;
@@ -87,6 +144,18 @@ export default class OpenRouterUsageExtension extends Extension {
 
         this._buildIndicator();
         this._connectSettings();
+        this._interfaceSettings = null;
+        this._accentId = 0;
+        try {
+            this._interfaceSettings =
+                new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
+            if (this._interfaceSettings.settings_schema.has_key('accent-color')) {
+                this._accentId = this._interfaceSettings.connect(
+                    'changed::accent-color', () => this._chart?.queue_repaint());
+            }
+        } catch {
+            this._interfaceSettings = null;
+        }
         this._rates = new ExchangeRates();
         this._resolveCurrency();
         this._loadRate();
@@ -100,8 +169,10 @@ export default class OpenRouterUsageExtension extends Extension {
         this._keyLoadSeq++;
         this._tableSeq++;
         this._rateSeq++;
+        this._seriesSeq++;
         this._inFlight = false;
         this._tableInFlight = false;
+        this._seriesInFlight = false;
 
         for (const id of this._settingsIds)
             this._settings.disconnect(id);
@@ -109,6 +180,11 @@ export default class OpenRouterUsageExtension extends Extension {
 
         this._rates?.destroy();
         this._rates = null;
+
+        if (this._interfaceSettings && this._accentId)
+            this._interfaceSettings.disconnect(this._accentId);
+        this._interfaceSettings = null;
+        this._accentId = 0;
 
         this._client?.destroy();
         this._client = null;
@@ -118,9 +194,14 @@ export default class OpenRouterUsageExtension extends Extension {
         this._button = null;
         this._label = null;
         this._icon = null;
+        this._chart = null;
+        this._chartMaxLabel = null;
+        this._chartStartLabel = null;
+        this._chartEndLabel = null;
         this._updatedLabel = null;
         this._menuItems = null;
-        this._detailRows = null;
+        this._series = null;
+        this._previous = null;
         this._tableRows = null;
         this._table = {};
         this._settings = null;
@@ -176,9 +257,49 @@ export default class OpenRouterUsageExtension extends Extension {
         addInfo('header', 'OpenRouter usage');
         addInfo('status', 'Total: —');
 
-        const details = this._createDetailsTable();
-        menu.addMenuItem(details);
-        this._menuItems.details = details;
+        const chartItem = new PopupMenu.PopupBaseMenuItem({
+            reactive: false,
+            can_focus: false,
+        });
+        const chartBox = verticalBox();
+
+        this._chartMaxLabel = new St.Label({
+            text: '',
+            style_class: 'openrouter-chart-axis',
+            x_align: Clutter.ActorAlign.START,
+        });
+        this._chart = new St.DrawingArea({
+            x_expand: true,
+            height: 40,
+        });
+        this._chart.connect('repaint', area => this._drawChart(area));
+        this._chart.connect('notify::allocation', () => this._chart.queue_repaint());
+
+        const axisBox = new St.BoxLayout({x_expand: true});
+        this._chartStartLabel = new St.Label({
+            text: '',
+            style_class: 'openrouter-chart-axis',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.START,
+        });
+        this._chartEndLabel = new St.Label({
+            text: '',
+            style_class: 'openrouter-chart-axis',
+            x_align: Clutter.ActorAlign.END,
+        });
+        axisBox.add_child(this._chartStartLabel);
+        axisBox.add_child(this._chartEndLabel);
+
+        chartBox.add_child(this._chartMaxLabel);
+        chartBox.add_child(this._chart);
+        chartBox.add_child(axisBox);
+        chartItem.add_child(chartBox);
+        chartItem.visible = false;
+        menu.addMenuItem(chartItem);
+        this._menuItems.chart = chartItem;
+
+        const summary = addInfo('summary', '');
+        summary.visible = false;
 
         const table = this._createTable();
         menu.addMenuItem(table);
@@ -209,47 +330,6 @@ export default class OpenRouterUsageExtension extends Extension {
             Gio.AppInfo.launch_default_for_uri(ACTIVITY_URL, null);
         });
         addAction('preferences', 'Preferences', () => this.openPreferences());
-    }
-
-    _createDetailsTable() {
-        const item = new PopupMenu.PopupBaseMenuItem({
-            reactive: false,
-            can_focus: false,
-        });
-
-        const grid = new Clutter.GridLayout({
-            column_spacing: 16,
-            row_spacing: 4,
-        });
-        const box = new St.Widget({layout_manager: grid, x_expand: true});
-
-        const addCell = (text, column, row, styleClass) => {
-            const label = new St.Label({
-                text,
-                style_class: styleClass,
-                x_expand: column > 0,
-                x_align: column === 0 ? Clutter.ActorAlign.START : Clutter.ActorAlign.END,
-            });
-            grid.attach(label, column, row, 1, 1);
-            return label;
-        };
-
-        const addRow = (key, title, row) => {
-            const label = addCell(title, 0, row, 'openrouter-table-label');
-            const value = addCell('—', 1, row, 'openrouter-table-value');
-            return {label, value};
-        };
-
-        this._detailRows = {
-            total: addRow('total', 'Total tokens', 0),
-            input: addRow('input', 'Input tokens', 1),
-            output: addRow('output', 'Output tokens', 2),
-            requests: addRow('requests', 'Requests', 3),
-            cost: addRow('cost', 'Cost', 4),
-        };
-
-        item.add_child(box);
-        return item;
     }
 
     _createTable() {
@@ -482,6 +562,8 @@ export default class OpenRouterUsageExtension extends Extension {
         const seq = ++this._requestSeq;
         const periodKey = this._periodKey();
         const {start, end} = periodRange(this._period(), this._isLocalDay());
+        this._refreshSeries(periodKey, start, end);
+        this._refreshPrevious(periodKey);
         this._inFlight = true;
         this._loading = true;
         this._error = null;
@@ -514,10 +596,18 @@ export default class OpenRouterUsageExtension extends Extension {
     _abortRequest() {
         this._requestSeq++;
         this._tableSeq++;
+        this._seriesSeq++;
+        this._previousSeq++;
         this._inFlight = false;
         this._loading = false;
         this._tableInFlight = false;
         this._tableLoading = false;
+        this._seriesInFlight = false;
+        this._previousInFlight = false;
+        this._series = null;
+        this._seriesPeriodKey = null;
+        this._previous = null;
+        this._previousPeriodKey = null;
         this._client?.destroy();
         this._client = null;
         this._clientKey = null;
@@ -575,6 +665,194 @@ export default class OpenRouterUsageExtension extends Extension {
         }
 
         this._updateDisplay();
+    }
+
+    _refreshSeries(periodKey, start, end) {
+        if (this._destroyed || !this._client || this._seriesInFlight)
+            return;
+
+        const seq = ++this._seriesSeq;
+        const granularity = periodGranularity(this._period());
+        this._seriesInFlight = true;
+
+        this._client.fetchSeries(start, end, granularity)
+            .then(result => {
+                if (this._destroyed || seq !== this._seriesSeq)
+                    return;
+                this._series = {...result, start: start.getTime(), end: end.getTime()};
+                this._seriesPeriodKey = periodKey;
+            })
+            .catch(() => {
+                if (this._destroyed || seq !== this._seriesSeq)
+                    return;
+                this._series = null;
+                this._seriesPeriodKey = null;
+            })
+            .finally(() => {
+                if (this._destroyed || seq !== this._seriesSeq)
+                    return;
+                this._seriesInFlight = false;
+                this._updateDisplay();
+            });
+    }
+
+    _currentSeries() {
+        if (!this._series || this._seriesPeriodKey !== this._periodKey())
+            return null;
+        return this._series;
+    }
+
+    _refreshPrevious(periodKey) {
+        if (this._destroyed || !this._client || this._previousInFlight)
+            return;
+
+        const seq = ++this._previousSeq;
+        const {start, end} = previousPeriodRange(this._period(), this._isLocalDay());
+        this._previousInFlight = true;
+
+        this._client.fetchRange(start, end)
+            .then(data => {
+                if (this._destroyed || seq !== this._previousSeq)
+                    return;
+                this._previous = data;
+                this._previousPeriodKey = periodKey;
+            })
+            .catch(() => {
+                if (this._destroyed || seq !== this._previousSeq)
+                    return;
+                this._previous = null;
+                this._previousPeriodKey = null;
+            })
+            .finally(() => {
+                if (this._destroyed || seq !== this._previousSeq)
+                    return;
+                this._previousInFlight = false;
+                this._updateDisplay();
+            });
+    }
+
+    _currentPrevious() {
+        if (!this._previous || this._previousPeriodKey !== this._periodKey())
+            return null;
+        return this._previous;
+    }
+
+    _seriesValue(point) {
+        switch (this._settings.get_string('metric')) {
+        case 'cost':
+            return point.hasCost ? point.cost : null;
+        case 'requests':
+            return point.hasRequests ? point.requests : null;
+        case 'input-output':
+        case 'tokens':
+        default:
+            return point.total;
+        }
+    }
+
+    _chartPoints(series) {
+        if (!series)
+            return [];
+        return series.points
+            .map(point => ({time: point.time, value: this._seriesValue(point)}))
+            .filter(point => point.value !== null);
+    }
+
+    _formatAxisValue(value) {
+        const compact = this._settings.get_boolean('compact');
+        switch (this._settings.get_string('metric')) {
+        case 'cost':
+            return this._formatCost(value);
+        case 'requests':
+            return compact
+                ? `${formatCompact(value)} req`
+                : `${formatFull(value)} requests`;
+        case 'input-output':
+        case 'tokens':
+        default:
+            return compact
+                ? `${formatCompact(value)} tok`
+                : `${formatFull(value)} tokens`;
+        }
+    }
+
+    _formatAxisTime(time, span) {
+        let options;
+        if (span <= 24 * 3600000)
+            options = {hour: '2-digit', minute: '2-digit'};
+        else if (span <= 48 * 3600000)
+            options = {weekday: 'short', hour: '2-digit', minute: '2-digit'};
+        else if (span <= 32 * 24 * 3600000)
+            options = {month: 'short', day: 'numeric'};
+        else
+            options = {month: 'short', year: 'numeric'};
+
+        return new Intl.DateTimeFormat(undefined, options).format(new Date(time));
+    }
+
+    _updateChartLabels(series, points) {
+        if (!this._chartMaxLabel || points.length < 2)
+            return;
+
+        const span = Math.max(1, series.end - series.start);
+        const max = Math.max(...points.map(point => point.value), 0);
+        this._chartMaxLabel.text = this._formatAxisValue(max);
+        this._chartStartLabel.text = this._formatAxisTime(series.start, span);
+        this._chartEndLabel.text = this._formatAxisTime(series.end, span);
+    }
+
+    _drawChart(area) {
+        const cr = area.get_context();
+        try {
+            if (!this._settings)
+                return;
+            const series = this._currentSeries();
+            if (!series)
+                return;
+
+            const points = this._chartPoints(series);
+            if (points.length < 2)
+                return;
+
+            const [width, height] = area.get_surface_size();
+            if (width <= 0 || height <= 0)
+                return;
+
+            const start = series.start ?? points[0].time;
+            const end = series.end ?? points[points.length - 1].time;
+            const span = Math.max(1, end - start);
+            const max = Math.max(...points.map(point => point.value), 1e-9);
+            const pad = 3;
+            const plotHeight = height - 2 * pad;
+            const x = time =>
+                Math.min(width - pad,
+                    Math.max(pad, pad + ((time - start) / span) * (width - 2 * pad)));
+            const y = value =>
+                height - pad - (Math.max(0, value) / max) * plotHeight;
+            const [r, g, b] = accentColor().map(channel => channel / 255);
+
+            const first = points[0];
+            const last = points[points.length - 1];
+
+            cr.setSourceRGBA(r, g, b, 0.15);
+            cr.moveTo(x(first.time), height - pad);
+            for (const point of points)
+                cr.lineTo(x(point.time), y(point.value));
+            cr.lineTo(x(last.time), height - pad);
+            cr.closePath();
+            cr.fill();
+
+            cr.setSourceRGBA(r, g, b, 1);
+            cr.setLineWidth(2);
+            cr.setLineJoin(cairo.LineJoin.ROUND);
+            cr.setLineCap(cairo.LineCap.ROUND);
+            cr.moveTo(x(first.time), y(first.value));
+            for (let i = 1; i < points.length; i++)
+                cr.lineTo(x(points[i].time), y(points[i].value));
+            cr.stroke();
+        } finally {
+            cr.$dispose?.();
+        }
     }
 
     _describeError(error) {
@@ -678,6 +956,64 @@ export default class OpenRouterUsageExtension extends Extension {
         }
     }
 
+    _metricValue(data) {
+        switch (this._settings.get_string('metric')) {
+        case 'cost':
+            return data.hasCost ? data.cost : null;
+        case 'requests':
+            return data.hasRequests ? data.requests : null;
+        case 'input-output':
+        case 'tokens':
+        default:
+            return data.total;
+        }
+    }
+
+    _formatDeltaValue(value) {
+        const compact = this._settings.get_boolean('compact');
+        switch (this._settings.get_string('metric')) {
+        case 'cost':
+            return this._formatCost(value);
+        case 'requests':
+            return compact
+                ? `${formatCompact(value)} req`
+                : `${formatFull(value)} requests`;
+        case 'input-output':
+        case 'tokens':
+        default:
+            return compact
+                ? `${formatCompact(value)} tok`
+                : `${formatFull(value)} tokens`;
+        }
+    }
+
+    _deltaText(current, previous) {
+        if (!current || !previous)
+            return '';
+
+        const value = this._metricValue(current);
+        const before = this._metricValue(previous);
+        if (value === null || before === null)
+            return '';
+
+        const delta = value - before;
+        if (Math.abs(delta) < 1e-9)
+            return 'no change vs prev period';
+
+        const arrow = delta > 0 ? '↑' : '↓';
+        const absolute = this._formatDeltaValue(Math.abs(delta));
+        const percent = before !== 0
+            ? ` (${Math.abs(delta / before * 100).toFixed(1)}%)`
+            : '';
+        return `${arrow} ${absolute}${percent} vs prev period`;
+    }
+
+    _summaryText(data) {
+        const value = this._formatMetric(data);
+        const delta = this._deltaText(data, this._currentPrevious());
+        return delta ? `${value} · ${delta}` : value;
+    }
+
     _tooltipText(apiKey, data, header) {
         const lines = [header];
 
@@ -747,7 +1083,8 @@ export default class OpenRouterUsageExtension extends Extension {
         };
 
         const hideTables = () => {
-            items.details.visible = false;
+            items.summary.visible = false;
+            items.chart.visible = false;
             items.table.visible = false;
             setUpdated('');
         };
@@ -775,40 +1112,22 @@ export default class OpenRouterUsageExtension extends Extension {
 
         setStatus(!data && !this._loading ? 'No data for this period yet' : '');
         items.refresh.setSensitive(!this._loading);
-        items.details.visible = true;
+        const series = this._currentSeries();
+        const chartPoints = this._chartPoints(series);
+        items.chart.visible = chartPoints.length >= 2;
+        this._updateChartLabels(series, chartPoints);
+
+        items.summary.visible = Boolean(data);
+        if (data)
+            items.summary.label.text = this._summaryText(data);
+
         items.table.visible = true;
-        this._updateDetails(data);
+        this._chart.queue_repaint();
         this._updateTable();
 
         setUpdated(data && this._lastUpdated
             ? `Updated: ${timeFormat.format(this._lastUpdated)}`
             : '');
-    }
-
-    _updateDetails(data) {
-        const rows = this._detailRows;
-        if (!rows)
-            return;
-
-        const format = this._settings.get_boolean('compact') ? formatCompact : formatFull;
-        const placeholder = this._loading ? '…' : '—';
-
-        for (const key of ['total', 'input', 'output'])
-            rows[key].value.text = data ? format(data[key]) : placeholder;
-
-        rows.requests.value.text = data?.hasRequests ? format(data.requests) : '—';
-        rows.cost.value.text = data?.hasCost ? this._formatCost(data.cost) : '—';
-
-        this._setDetailRowVisible(rows.total, true);
-        this._setDetailRowVisible(rows.input, true);
-        this._setDetailRowVisible(rows.output, true);
-        this._setDetailRowVisible(rows.requests, Boolean(data?.hasRequests));
-        this._setDetailRowVisible(rows.cost, Boolean(data?.hasCost));
-    }
-
-    _setDetailRowVisible(row, visible) {
-        row.label.visible = visible;
-        row.value.visible = visible;
     }
 
     _updateTable() {

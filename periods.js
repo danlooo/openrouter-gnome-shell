@@ -23,6 +23,61 @@ export const PERIODS = {
     last365: {title: 'last 365 days', days: 365},
 };
 
+// Time bucket size for the chart. Minute queries are limited to 3 hours,
+// hour queries to 31 days, so longer periods use coarser buckets.
+export function periodGranularity(period) {
+    switch (period) {
+    case 'last15m':
+    case 'last30m':
+    case 'last1h':
+    case 'last3h':
+        return 'minute';
+    case 'last24h':
+    case 'last48h':
+    case 'today':
+    case 'yesterday':
+        return 'hour';
+    case 'week':
+    case 'prevWeek':
+    case 'month':
+    case 'prevMonth':
+    case 'last7':
+    case 'last30':
+        return 'day';
+    case 'year':
+    case 'prevYear':
+    case 'last365':
+    default:
+        return 'month';
+    }
+}
+
+// The comparable period immediately before the selected one, used for the
+// delta in the menu.
+export function previousPeriodRange(period, local, now = new Date()) {
+    const {start, end} = periodRange(period, local, now);
+
+    switch (period) {
+    case 'today':
+    case 'yesterday':
+        return {start: addDays(start, -1, local), end: start};
+    case 'week':
+    case 'prevWeek':
+        return {start: addDays(start, -7, local), end: start};
+    case 'month':
+    case 'prevMonth':
+        return {start: addMonths(start, -1, local), end: start};
+    case 'year':
+    case 'prevYear':
+        return {start: addYears(start, -1, local), end: start};
+    default: {
+        // Rolling periods compare against an equally long window just before.
+        const span = Math.max(1, end.getTime() - start.getTime());
+        return {start: new Date(start.getTime() - span), end: new Date(start)};
+    }
+    }
+}
+
 export function startOfDay(date, local) {
     return local
         ? new Date(date.getFullYear(), date.getMonth(), date.getDate())

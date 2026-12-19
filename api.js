@@ -28,6 +28,11 @@ function toNumber(value) {
     return Number.isFinite(number) ? number : 0;
 }
 
+// The analytics API expects second-precision UTC timestamps.
+function apiTime(date) {
+    return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
 export class OpenRouterClient {
     constructor(apiKey) {
         this._apiKey = apiKey;
@@ -56,7 +61,7 @@ export class OpenRouterClient {
                 // Retry a narrower metric set on a bad-request response, unless
                 // the request itself (time range) is the problem.
                 if (!(error instanceof OpenRouterError) || error.status !== 400 ||
-                    /time_range|timestamp|date/i.test(error.message))
+                    /time_range|timestamp|date|granularity/i.test(error.message))
                     throw error;
             }
         }
@@ -64,13 +69,35 @@ export class OpenRouterClient {
         throw lastError;
     }
 
-    async _query(metrics, start, end) {
+    // Returns one normalized sample per time bucket for the chart.
+    async fetchSeries(start, end, granularity) {
+        if (!this._apiKey)
+            throw new OpenRouterError('No management API key configured');
+
+        let lastError = null;
+        for (const metrics of METRIC_SETS) {
+            try {
+                const {rows, truncated} = await this._query(metrics, start, end, granularity);
+                return this._normalizeSeries(rows, granularity, truncated);
+            } catch (error) {
+                lastError = error;
+                if (!(error instanceof OpenRouterError) || error.status !== 400 ||
+                    /time_range|timestamp|date|granularity/i.test(error.message))
+                    throw error;
+            }
+        }
+
+        throw lastError;
+    }
+
+    async _query(metrics, start, end, granularity = null) {
         const body = JSON.stringify({
             metrics,
             time_range: {
-                start: start.toISOString(),
-                end: end.toISOString(),
+                start: apiTime(start),
+                end: apiTime(end),
             },
+            ...(granularity ? {granularity} : {}),
         });
 
         const message = Soup.Message.new('POST', ENDPOINT);
@@ -116,6 +143,10 @@ export class OpenRouterClient {
         if (!Array.isArray(rows))
             throw new OpenRouterError('Unexpected response from OpenRouter');
 
+        const truncated = payload?.data?.metadata?.truncated === true;
+        if (granularity)
+            return {rows, truncated};
+
         // A plain aggregate query normally returns one row, but sum anyway so
         // that an unexpectedly bucketed response still yields a correct total.
         const row = {};
@@ -133,10 +164,29 @@ export class OpenRouterClient {
             }
         }
 
-        return {
-            row,
-            truncated: payload?.data?.metadata?.truncated === true,
-        };
+        return {row, truncated};
+    }
+
+    _normalizeSeries(rows, granularity, truncated) {
+        const keys = [`date__${granularity}`, `created_at__${granularity}`];
+        const points = [];
+
+        for (const entry of rows) {
+            if (!entry)
+                continue;
+            const key = keys.find(name => entry[name] !== undefined);
+            if (!key)
+                continue;
+            const time = Date.parse(entry[key]);
+            if (!Number.isFinite(time))
+                continue;
+
+            const {truncated: _ignored, ...values} = this._normalize({row: entry});
+            points.push({time, ...values});
+        }
+
+        points.sort((a, b) => a.time - b.time);
+        return {points, truncated};
     }
 
     _normalize({row, truncated}) {
