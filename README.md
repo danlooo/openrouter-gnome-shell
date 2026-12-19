@@ -35,7 +35,7 @@ A normal inference key cannot read usage analytics. Create a management key at
 The panel shows the selected metric for the selected period, for example
 `12.3k tok`, `$0.42` or `128 req`. Click it for the same value with its absolute
 and percentage change versus the previous period, a chart of the selected
-metric over the selected period, the summary table, and refresh controls.
+metric over the selected period, and the summary table.
 
 Costs are reported by OpenRouter in US dollars. The default currency follows
 the GNOME region setting or the system locale, and can be changed to any ISO

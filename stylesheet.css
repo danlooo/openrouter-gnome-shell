@@ -11,9 +11,13 @@
     font-feature-settings: "tnum";
 }
 
-.openrouter-updated {
-    font-size: 0.85em;
-    opacity: 0.7;
+.openrouter-icon-button {
+    padding: 4px 6px;
+    border-radius: 6px;
+}
+
+.openrouter-icon-button:hover {
+    background-color: rgba(255, 255, 255, 0.1);
 }
 
 .openrouter-chart-axis {

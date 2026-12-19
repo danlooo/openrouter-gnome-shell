@@ -67,10 +67,6 @@ function verticalBox() {
 }
 
 const numberFormat = new Intl.NumberFormat();
-const timeFormat = new Intl.DateTimeFormat(undefined, {
-    hour: '2-digit',
-    minute: '2-digit',
-});
 
 // Rows of the menu summary table.
 const TABLE_PERIODS = [
@@ -198,7 +194,6 @@ export default class OpenRouterUsageExtension extends Extension {
         this._chart = null;
         this._chartStartLabel = null;
         this._chartEndLabel = null;
-        this._updatedLabel = null;
         this._menuItems = null;
         this._series = null;
         this._previous = null;
@@ -246,14 +241,6 @@ export default class OpenRouterUsageExtension extends Extension {
             this._menuItems[key] = item;
             return item;
         };
-        const addAction = (key, text, callback) => {
-            const item = new PopupMenu.PopupMenuItem(text);
-            item.connect('activate', callback);
-            menu.addMenuItem(item);
-            this._menuItems[key] = item;
-            return item;
-        };
-
         addInfo('header', 'OpenRouter usage');
         addInfo('status', 'Total: —');
 
@@ -299,31 +286,53 @@ export default class OpenRouterUsageExtension extends Extension {
         menu.addMenuItem(table);
         this._menuItems.table = table;
 
-        const updated = new PopupMenu.PopupBaseMenuItem({
-            reactive: false,
-            can_focus: false,
-        });
-        this._updatedLabel = new St.Label({
-            text: '',
-            style_class: 'openrouter-updated',
-            x_expand: true,
-            x_align: Clutter.ActorAlign.END,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        updated.add_child(this._updatedLabel);
-        updated.visible = false;
-        menu.addMenuItem(updated);
-        this._menuItems.updated = updated;
-
         addInfo('error', 'Error: —');
 
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
-        addAction('refresh', 'Refresh now', () => this._refresh());
-        addAction('activity', 'Open OpenRouter activity', () => {
-            Gio.AppInfo.launch_default_for_uri(ACTIVITY_URL, null);
+        const actionItem = new PopupMenu.PopupMenuItem('', {
+            reactive: false,
+            can_focus: false,
         });
-        addAction('preferences', 'Preferences', () => this.openPreferences());
+
+        const preferences = new St.Button({
+            style_class: 'openrouter-icon-button',
+            reactive: true,
+            can_focus: true,
+            accessible_name: 'Preferences',
+            child: new St.Icon({
+                icon_name: 'preferences-system-symbolic',
+                icon_size: 16,
+            }),
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        preferences.connect('clicked', () => this.openPreferences());
+        actionItem.insert_child_at_index(preferences, 1);
+
+        const activity = new St.BoxLayout({
+            style_class: 'openrouter-icon-button',
+            reactive: true,
+            can_focus: true,
+            accessible_name: 'Open OpenRouter activity',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        activity.add_child(new St.Icon({
+            icon_name: 'insert-link-symbolic',
+            icon_size: 16,
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+        activity.add_child(new St.Label({
+            text: 'Activity',
+            style: 'margin-left: 6px;',
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+        activity.connect('button-release-event', () => {
+            Gio.AppInfo.launch_default_for_uri(ACTIVITY_URL, null);
+            return Clutter.EVENT_STOP;
+        });
+        actionItem.insert_child_at_index(activity, 2);
+
+        menu.addMenuItem(actionItem);
     }
 
     _createTable() {
@@ -1007,6 +1016,18 @@ export default class OpenRouterUsageExtension extends Extension {
         return delta ? `${value} ${title} (${delta})` : `${value} ${title}`;
     }
 
+    _relativeTime(date) {
+        const minutes = Math.floor((Date.now() - date.getTime()) / 60000);
+        if (minutes < 1)
+            return 'just now';
+        if (minutes < 60)
+            return `${minutes} min ago`;
+        const hours = Math.floor(minutes / 60);
+        if (hours < 24)
+            return `${hours} h ago`;
+        return `${Math.floor(hours / 24)} d ago`;
+    }
+
     _tooltipText(apiKey, data, header) {
         const lines = [header];
 
@@ -1037,7 +1058,7 @@ export default class OpenRouterUsageExtension extends Extension {
             if (data.truncated)
                 lines.push('Warning: results were truncated');
             if (this._lastUpdated)
-                lines.push(`Updated: ${timeFormat.format(this._lastUpdated)}`);
+                lines.push(`Updated: ${this._relativeTime(this._lastUpdated)}`);
         } else if (this._loading) {
             lines.push('', 'Loading…');
         } else {
@@ -1068,41 +1089,31 @@ export default class OpenRouterUsageExtension extends Extension {
             items.status.label.text = text ?? '';
         };
 
-        const setUpdated = text => {
-            this._updatedLabel.text = text ?? '';
-            items.updated.visible = Boolean(text);
-        };
-
         const hideTables = () => {
             items.summary.visible = false;
             items.chart.visible = false;
             items.table.visible = false;
-            setUpdated('');
         };
 
         if (!this._keyLoaded) {
             setStatus('Loading key from GNOME Keyring…');
             hideTables();
-            items.refresh.setSensitive(false);
             return;
         }
 
         if (this._keyringError) {
             setStatus('GNOME Keyring unavailable');
             hideTables();
-            items.refresh.setSensitive(false);
             return;
         }
 
         if (!apiKey) {
             setStatus('No management API key configured');
             hideTables();
-            items.refresh.setSensitive(false);
             return;
         }
 
         setStatus(!data && !this._loading ? 'No data for this period yet' : '');
-        items.refresh.setSensitive(!this._loading);
         const series = this._currentSeries();
         const chartPoints = this._chartPoints(series);
         items.chart.visible = chartPoints.length >= 2;
@@ -1115,10 +1126,6 @@ export default class OpenRouterUsageExtension extends Extension {
         items.table.visible = true;
         this._chart.queue_repaint();
         this._updateTable();
-
-        setUpdated(data && this._lastUpdated
-            ? `Updated: ${timeFormat.format(this._lastUpdated)}`
-            : '');
     }
 
     _updateTable() {
