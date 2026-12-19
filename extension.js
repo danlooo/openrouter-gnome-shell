@@ -20,6 +20,7 @@ import {
     periodGranularity,
     periodRange,
     previousPeriodRange,
+    previousPeriodTitle,
     startOfDay,
 } from './periods.js';
 
@@ -128,9 +129,9 @@ export default class OpenRouterUsageExtension extends Extension {
         this._previousInFlight = false;
         this._previousSeq = 0;
         this._chart = null;
-        this._chartMaxLabel = null;
         this._chartStartLabel = null;
         this._chartEndLabel = null;
+        this._headerPeriod = null;
         this._currency = null;
         this._rate = null;
         this._ratePending = false;
@@ -195,9 +196,9 @@ export default class OpenRouterUsageExtension extends Extension {
         this._label = null;
         this._icon = null;
         this._chart = null;
-        this._chartMaxLabel = null;
         this._chartStartLabel = null;
         this._chartEndLabel = null;
+        this._headerPeriod = null;
         this._updatedLabel = null;
         this._menuItems = null;
         this._series = null;
@@ -254,7 +255,16 @@ export default class OpenRouterUsageExtension extends Extension {
             return item;
         };
 
-        addInfo('header', 'OpenRouter usage');
+        const header = addInfo('header', 'OpenRouter usage');
+        this._headerPeriod = new St.Label({
+            text: '',
+            style_class: 'openrouter-header-period',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.END,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        header.add_child(this._headerPeriod);
+
         addInfo('status', 'Total: —');
 
         const chartItem = new PopupMenu.PopupBaseMenuItem({
@@ -263,14 +273,9 @@ export default class OpenRouterUsageExtension extends Extension {
         });
         const chartBox = verticalBox();
 
-        this._chartMaxLabel = new St.Label({
-            text: '',
-            style_class: 'openrouter-chart-axis',
-            x_align: Clutter.ActorAlign.START,
-        });
         this._chart = new St.DrawingArea({
             x_expand: true,
-            height: 40,
+            height: 52,
         });
         this._chart.connect('repaint', area => this._drawChart(area));
         this._chart.connect('notify::allocation', () => this._chart.queue_repaint());
@@ -290,7 +295,6 @@ export default class OpenRouterUsageExtension extends Extension {
         axisBox.add_child(this._chartStartLabel);
         axisBox.add_child(this._chartEndLabel);
 
-        chartBox.add_child(this._chartMaxLabel);
         chartBox.add_child(this._chart);
         chartBox.add_child(axisBox);
         chartItem.add_child(chartBox);
@@ -361,9 +365,9 @@ export default class OpenRouterUsageExtension extends Extension {
 
         this._tableRows = TABLE_PERIODS.map((period, index) => {
             const row = index + 1;
-            addCell(period.title, 0, row, 'openrouter-table-label');
             return {
                 key: period.key,
+                label: addCell(period.title, 0, row, 'openrouter-table-label'),
                 tokens: addCell('—', 1, row, 'openrouter-table-value'),
                 cost: addCell('—', 2, row, 'openrouter-table-value'),
             };
@@ -758,30 +762,16 @@ export default class OpenRouterUsageExtension extends Extension {
             .filter(point => point.value !== null);
     }
 
-    _formatAxisValue(value) {
-        const compact = this._settings.get_boolean('compact');
-        switch (this._settings.get_string('metric')) {
-        case 'cost':
-            return this._formatCost(value);
-        case 'requests':
-            return compact
-                ? `${formatCompact(value)} req`
-                : `${formatFull(value)} requests`;
-        case 'input-output':
-        case 'tokens':
-        default:
-            return compact
-                ? `${formatCompact(value)} tok`
-                : `${formatFull(value)} tokens`;
-        }
-    }
-
-    _formatAxisTime(time, span) {
+    _formatAxisTime(time, span, withWeekday = false) {
         let options;
-        if (span <= 24 * 3600000)
+        if (withWeekday)
+            options = {weekday: 'short', hour: 'numeric'};
+        else if (span <= 6 * 3600000)
             options = {hour: '2-digit', minute: '2-digit'};
+        else if (span <= 24 * 3600000)
+            options = {hour: 'numeric'};
         else if (span <= 48 * 3600000)
-            options = {weekday: 'short', hour: '2-digit', minute: '2-digit'};
+            options = {weekday: 'short', hour: 'numeric'};
         else if (span <= 32 * 24 * 3600000)
             options = {month: 'short', day: 'numeric'};
         else
@@ -790,15 +780,20 @@ export default class OpenRouterUsageExtension extends Extension {
         return new Intl.DateTimeFormat(undefined, options).format(new Date(time));
     }
 
+    _endsNow() {
+        return !['yesterday', 'prevWeek', 'prevMonth', 'prevYear'].includes(this._period());
+    }
+
     _updateChartLabels(series, points) {
-        if (!this._chartMaxLabel || points.length < 2)
+        if (!this._chartStartLabel || points.length < 2)
             return;
 
         const span = Math.max(1, series.end - series.start);
-        const max = Math.max(...points.map(point => point.value), 0);
-        this._chartMaxLabel.text = this._formatAxisValue(max);
-        this._chartStartLabel.text = this._formatAxisTime(series.start, span);
-        this._chartEndLabel.text = this._formatAxisTime(series.end, span);
+        const withWeekday = this._period() === 'yesterday';
+        this._chartStartLabel.text = this._formatAxisTime(series.start, span, withWeekday);
+        this._chartEndLabel.text = this._endsNow()
+            ? 'now'
+            : this._formatAxisTime(series.end, span, withWeekday);
     }
 
     _drawChart(area) {
@@ -834,13 +829,20 @@ export default class OpenRouterUsageExtension extends Extension {
             const first = points[0];
             const last = points[points.length - 1];
 
-            cr.setSourceRGBA(r, g, b, 0.15);
+            cr.setSourceRGBA(r, g, b, 0.2);
             cr.moveTo(x(first.time), height - pad);
             for (const point of points)
                 cr.lineTo(x(point.time), y(point.value));
             cr.lineTo(x(last.time), height - pad);
             cr.closePath();
             cr.fill();
+
+            // Grey x axis; the sparkline itself needs no horizontal gridlines.
+            cr.setSourceRGBA(0.5, 0.5, 0.5, 0.35);
+            cr.setLineWidth(1);
+            cr.moveTo(pad, height - pad);
+            cr.lineTo(width - pad, height - pad);
+            cr.stroke();
 
             cr.setSourceRGBA(r, g, b, 1);
             cr.setLineWidth(2);
@@ -850,6 +852,9 @@ export default class OpenRouterUsageExtension extends Extension {
             for (let i = 1; i < points.length; i++)
                 cr.lineTo(x(points[i].time), y(points[i].value));
             cr.stroke();
+
+            cr.arc(x(last.time), y(last.value), 2.5, 0, 2 * Math.PI);
+            cr.fill();
         } finally {
             cr.$dispose?.();
         }
@@ -904,8 +909,8 @@ export default class OpenRouterUsageExtension extends Extension {
 
         const apiKey = this._apiKey;
         const data = this._currentData();
-        const boundary = this._isLocalDay() ? 'local time' : 'UTC';
-        const header = `OpenRouter usage ${this._periodTitle()} (${boundary})`;
+        const title = this._periodTitle();
+        const header = `${title.charAt(0).toUpperCase()}${title.slice(1)}`;
         let label;
 
         if (!this._keyLoaded) {
@@ -1005,13 +1010,13 @@ export default class OpenRouterUsageExtension extends Extension {
         const percent = before !== 0
             ? ` (${Math.abs(delta / before * 100).toFixed(1)}%)`
             : '';
-        return `${arrow} ${absolute}${percent} vs prev period`;
+        return `${arrow} ${absolute}${percent} vs ${previousPeriodTitle(this._period())}`;
     }
 
     _summaryText(data) {
         const value = this._formatMetric(data);
         const delta = this._deltaText(data, this._currentPrevious());
-        return delta ? `${value} · ${delta}` : value;
+        return delta ? `${value}  ${delta}` : value;
     }
 
     _tooltipText(apiKey, data, header) {
@@ -1064,7 +1069,7 @@ export default class OpenRouterUsageExtension extends Extension {
         if (!items)
             return;
 
-        items.header.label.text = header;
+        this._headerPeriod.text = `· ${header}`;
 
         const errorText = this._keyringError
             ? `GNOME Keyring: ${this._keyringError}`
@@ -1147,6 +1152,14 @@ export default class OpenRouterUsageExtension extends Extension {
             } else {
                 row.tokens.text = '—';
                 row.cost.text = '—';
+            }
+
+            const current = row.key === this._period();
+            for (const label of [row.label, row.tokens, row.cost]) {
+                if (current)
+                    label.add_style_class_name('openrouter-table-current');
+                else
+                    label.remove_style_class_name('openrouter-table-current');
             }
         }
     }

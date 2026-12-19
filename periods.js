@@ -52,26 +52,80 @@ export function periodGranularity(period) {
     }
 }
 
-// The comparable period immediately before the selected one, used for the
-// delta in the menu.
+const PREVIOUS_TITLES = {
+    today: 'yesterday',
+    yesterday: 'the day before',
+    week: 'last week',
+    prevWeek: 'the week before',
+    month: 'last month',
+    prevMonth: 'the month before',
+    year: 'last year',
+    prevYear: 'the year before',
+    last15m: 'the previous 15 minutes',
+    last30m: 'the previous 30 minutes',
+    last1h: 'the previous hour',
+    last3h: 'the previous 3 hours',
+    last24h: 'the previous 24 hours',
+    last48h: 'the previous 48 hours',
+    last7: 'the previous 7 days',
+    last30: 'the previous 30 days',
+    last365: 'the previous 365 days',
+};
+
+export function previousPeriodTitle(period) {
+    return PREVIOUS_TITLES[period] ?? 'the previous period';
+}
+
+function addMonthsClamped(date, months, local) {
+    const day = local ? date.getDate() : date.getUTCDate();
+    const result = addMonths(date, months, local);
+    if ((local ? result.getDate() : result.getUTCDate()) !== day) {
+        if (local)
+            result.setDate(0);
+        else
+            result.setUTCDate(0);
+    }
+    return result;
+}
+
+function addYearsClamped(date, years, local) {
+    const month = local ? date.getMonth() : date.getUTCMonth();
+    const result = addYears(date, years, local);
+    if ((local ? result.getMonth() : result.getUTCMonth()) !== month) {
+        if (local)
+            result.setDate(0);
+        else
+            result.setUTCDate(0);
+    }
+    return result;
+}
+
+// The comparable period before the selected one, used for the menu delta.
+// Calendar periods are shifted by one unit so partial periods are compared at
+// the same elapsed point; rolling periods use an equally long preceding window.
 export function previousPeriodRange(period, local, now = new Date()) {
     const {start, end} = periodRange(period, local, now);
 
     switch (period) {
     case 'today':
     case 'yesterday':
-        return {start: addDays(start, -1, local), end: start};
+        return {start: addDays(start, -1, local), end: addDays(end, -1, local)};
     case 'week':
     case 'prevWeek':
-        return {start: addDays(start, -7, local), end: start};
+        return {start: addDays(start, -7, local), end: addDays(end, -7, local)};
     case 'month':
     case 'prevMonth':
-        return {start: addMonths(start, -1, local), end: start};
+        return {
+            start: addMonthsClamped(start, -1, local),
+            end: addMonthsClamped(end, -1, local),
+        };
     case 'year':
     case 'prevYear':
-        return {start: addYears(start, -1, local), end: start};
+        return {
+            start: addYearsClamped(start, -1, local),
+            end: addYearsClamped(end, -1, local),
+        };
     default: {
-        // Rolling periods compare against an equally long window just before.
         const span = Math.max(1, end.getTime() - start.getTime());
         return {start: new Date(start.getTime() - span), end: new Date(start)};
     }
